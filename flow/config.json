@@ -11,6 +11,9 @@
   "PL_TARGET_DENSITY_PCT": 60,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "the logic is spread around a 554 um wide macro: repair slew and setup again on global-route parasitics",
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "RUN_POST_GRT_RESIZER_TIMING": true,
 
   "//": "---- tile: TT analog 2x2 with VAPWR (pins + die area from the DEF template)",
   "FP_SIZING": "absolute",
