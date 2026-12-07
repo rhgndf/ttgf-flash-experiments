@@ -33,11 +33,14 @@ class RouteError(Exception):
 
 
 class Router:
-    def __init__(self, cell, area, layers=("M1", "M2", "M3"), pitch=PITCH, cost=None):
+    def __init__(self, cell, area, layers=("M1", "M2", "M3"), pitch=PITCH, cost=None,
+                 keepout=(), hweight=1.0):
         self.c = cell
         self.layers = list(layers)
         self.pitch = pitch
         self.cost = dict(COST, **(cost or {}))
+        # A* heuristic per grid step: cheapest step cost (admissible) x weight
+        self.hstep = hweight * min(min(self.cost[l]) for l in layers)
         x0, y0, x1, y1 = area
         self.x0, self.y0 = x0, y0
         self.nx = int((x1 - x0) / pitch) + 1
@@ -49,6 +52,11 @@ class Router:
         self.vowner = [dict() for _ in self.layers]  # routed via nodes: node -> net
         self.vl = [dict() for _ in self.layers]      # vias li -> li+1: node -> net
         self.routes = {}                              # net -> (nodes set, vias set)
+        # keepout boxes (um): no routing nodes inside, on any layer
+        self.keepout = [tuple(keepout_box) for keepout_box in keepout]
+        self.ko = [(int((a - x0) / pitch) - 1, int((b - y0) / pitch) - 1,
+                    int((c - x0) / pitch) + 1, int((d - y0) / pitch) + 1)
+                   for a, b, c, d in self.keepout]
         self.pins = {}                                # net -> pin boxes
         import math
         def rad(d):
@@ -107,23 +115,31 @@ class Router:
         ({net: [(layer, box)]}), which get that net as owner."""
         pinmap = {}
         for net, plist in (pins or {}).items():
-            for layer, box in plist:
+            for layer, box in _flat(plist):
                 pinmap.setdefault(layer, []).append((box, net))
         ly = self.c.ly
         for layer in self.layers:
             li = ly.layer(*{"M1": (34, 0), "M2": (36, 0), "M3": (42, 0), "M4": (46, 0)}[layer])
             reg = db.Region(self.c.c.begin_shapes_rec(li)).merged()
             for poly in reg.each():
-                bb = poly.bbox()
-                # decompose into boxes
+                # a merged polygon is one piece of metal: it belongs to the net
+                # of any pin box it overlaps
+                boxes = []
                 for b in db.Region(poly).decompose_trapezoids_to_region().each():
                     bx = b.bbox()
                     box = (bx.left * DBU, bx.bottom * DBU, bx.right * DBU, bx.top * DBU)
-                    owner = None
+                    if not any(k[0] <= box[0] and k[1] <= box[1] and box[2] <= k[2]
+                               and box[3] <= k[3] for k in self.keepout):
+                        boxes.append(box)
+                owner = None
+                for box in boxes:
                     for pbox, net in pinmap.get(layer, []):
                         if _overlap(box, pbox):
                             owner = net
                             break
+                    if owner:
+                        break
+                for box in boxes:
                     self.add_obstacle(layer, box, owner)
 
     def _near(self, table, n, r, net):
@@ -140,6 +156,9 @@ class Router:
     def _free(self, li, n, net, via=False):
         if not (0 <= n[0] < self.nx and 0 <= n[1] < self.ny):
             return False
+        for i0, j0, i1, j1 in self.ko:
+            if i0 <= n[0] <= i1 and j0 <= n[1] <= j1:
+                return False
         blk = (self.vblk if via else self.wblk)[li].get(n)
         if blk and (blk - {net}):
             return False
@@ -152,7 +171,13 @@ class Router:
     # ---- routing -------------------------------------------------------------
     def _targets(self, net, pin, inset=0.1):
         """Access points of a pin: grid nodes whose centre lies inside the pin box
-        shrunk by `inset` (so wires/pads land centred on the pin, no slivers)."""
+        shrunk by `inset` (so wires/pads land centred on the pin, no slivers).
+        A pin ("ANY", [pins]) is reached through any one of its members."""
+        if pin[0] == "ANY":
+            out = set()
+            for p in pin[1]:
+                out |= self._targets(net, p, inset)
+            return out
         layer, (x0, y0, x1, y1) = pin
         if x1 - x0 < 2 * inset:
             x0 = x1 = (x0 + x1) / 2
@@ -258,8 +283,17 @@ class Router:
         for t in targets:
             tset.setdefault(_tnode(t), []).append(t)
         tx = [n for (_, n) in tset]
+        if len(tx) > 64:                   # big pins: bounding box distance
+            xs = [a[0] for a in tx]
+            ys = [a[1] for a in tx]
+            bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
+            tx = None
+        hs = self.hstep
+
         def h(n):
-            return min(abs(n[0] - a[0]) + abs(n[1] - a[1]) for a in tx)
+            if tx is None:
+                return hs * (max(bx0 - n[0], 0, n[0] - bx1) + max(by0 - n[1], 0, n[1] - by1))
+            return hs * min(abs(n[0] - a[0]) + abs(n[1] - a[1]) for a in tx)
         cnt = itertools.count()
         openq = []
         g = {}
@@ -272,13 +306,15 @@ class Router:
         while openq:
             f, _, cur = heapq.heappop(openq)
             if cur in tset:
-                # reconstruct
+                # prefer a plain wire target over a down-via target; a down via
+                # must not sit next to a via this path just made
+                ok = [x for x in tset[cur] if len(x) == 2
+                      or not self._recent_via(prev, srcmap, cur, x[3], x[1])]
+                if not ok:
+                    ok = None
+            if cur in tset and ok:
                 path = []
-                t = tset[cur][0]
-                # prefer a plain wire target over a down-via target
-                for cand in tset[cur]:
-                    if len(cand) == 2:
-                        t = cand
+                t = min(ok, key=len)
                 path.append(t)
                 s = prev[cur]
                 c2 = cur
@@ -305,9 +341,27 @@ class Router:
             for l2 in (li - 1, li + 1):
                 if 0 <= l2 < len(self.layers):
                     if (self._free(li, n, net, via=True) and self._free(l2, n, net, via=True)
-                            and self._vok(min(li, l2), n)):
+                            and self._vok(min(li, l2), n)
+                            and not self._recent_via(prev, srcmap, cur, min(li, l2), n)):
                         self._relax(g, prev, openq, cnt, cur, (l2, n), g[cur] + VIA_COST, h)
         return None
+
+    @staticmethod
+    def _recent_via(prev, srcmap, cur, lo, n, depth=3):
+        """True if the last `depth` steps to `cur` (or the pin via the search
+        started from) hold a via between lo and lo+1 next to node n."""
+        def near(m):
+            return m != n and abs(m[0] - n[0]) <= 1 and abs(m[1] - n[1]) <= 1
+        a = cur
+        for _ in range(depth):
+            b = prev.get(a)
+            if b is None:
+                t = srcmap.get(a)
+                return t is not None and len(t) == 4 and t[3] == lo and near(t[1])
+            if b[0] != a[0] and min(a[0], b[0]) == lo and near(a[1]):
+                return True
+            a = b
+        return False
 
     @staticmethod
     def _relax(g, prev, openq, cnt, cur, nxt, cost, h):
@@ -362,7 +416,7 @@ class Router:
                 for b in boxes:
                     reg.insert(_dbox(b))
                 pins = db.Region()
-                for pl, pb in self.pins.get(net, []):
+                for pl, pb in _flat(self.pins.get(net, [])):
                     if pl == lname:
                         pins.insert(_dbox(pb))
                 patch = db.Region()
@@ -402,6 +456,14 @@ class Router:
 def _dbox(b):
     return db.Box(int(round(b[0] / DBU)), int(round(b[1] / DBU)),
                   int(round(b[2] / DBU)), int(round(b[3] / DBU)))
+
+
+def _flat(pins):
+    for p in pins:
+        if p[0] == "ANY":
+            yield from p[1]
+        else:
+            yield p
 
 
 def _tnode(t):

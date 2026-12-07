@@ -93,6 +93,35 @@ def mom(ly, name, nf, lf, layers=("M1", "M2", "M3")):
     return c
 
 
+def moscap(ly, name, w, l, nf=2):
+    """5 V NMOS capacitor (nfet_05v0, S = D = B = VSS): gate = net G on a
+    poly bar along the top, S/D strips tied to the VSS bar (and p-tap) at the
+    bottom. Origin = lower left. Ports G and VSS (M1)."""
+    from devices import mos, mos_width, mv_region, ptap
+    c = Cell(ly, name)
+    x0, y0 = 0.6, 1.24
+    W = x0 + mos_width(l, nf) + 0.6
+    ptap(c, 0.3, 0.06, W - 0.3, 0.42, m1=False)
+    c.rect("M1", 0, 0, W, 0.48)
+    r = mos(c, x0, y0, w, l=l, nf=nf, kind="n", hv=True, gates="t", bar=True)
+    for (bx0, by0, bx1, by1) in r["sdbox"]:
+        c.rect("M1", bx0, 0.2, bx1, by1)
+    gy = r["gy"][0]
+    gbox = (r["g"][0] - 0.16, gy - 0.17, r["g"][-1] + 0.16, gy + 0.17)
+    H = gy + 0.18 + 0.4
+    mv_region(c, 0, 0, W, H)
+    c.info = dict(w=W, h=H, ports=dict(G=("M1", gbox), VSS=("M1", (0, 0, W, 0.48))),
+                  nf=nf, wd=w, l=l)
+    return c
+
+
+def moscap_netlist(name, w, l, nf=2):
+    L = [f".SUBCKT {name} G VSS"]
+    for k in range(nf):
+        L.append(f"M{k} VSS G VSS VSS nfet_05v0 W={w}u L={l}u")
+    return "\n".join(L + [".ENDS"]) + "\n"
+
+
 def hres_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
     nodes = ["A"] + [f"T{j}" if j in taps else f"n{j}" for j in range(1, n)] + ["B"]
     pins = ["A", "B"] + [f"T{j}" for j in sorted(taps)] + [sub]

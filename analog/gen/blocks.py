@@ -119,18 +119,19 @@ VCG_CH = [("SSEL0", "VS", "VSS"), ("SSEL1", "VS", "VAPWR"), ("SSEL2", "VS", "VDA
           ("USEL2", "VU", "VDAC"), ("USEL3", "VU", "UA0"), ("ATEST8", "ATB", "VDAC")]
 
 
-def vcgsel(ly, name="vcgsel"):
-    """Nine level-shifted transmission gates (one per VCG_CH entry), three per
-    tier. Inputs on the top edge, analog nets on the bottom edge."""
+def vcgsel(ly, name="vcgsel", per_tier=3):
+    """Nine level-shifted transmission gates (one per VCG_CH entry), per_tier
+    per tier. Inputs on the top edge, analog nets on the bottom edge."""
     tiers = []
-    for t in range(3):
+    n = len(VCG_CH)
+    for t in range((n + per_tier - 1) // per_tier):
         devs = []
-        for k in range(3 * t, 3 * t + 3):
+        for k in range(per_tier * t, min(n, per_tier * t + per_tier)):
             inp, a, b = VCG_CH[k]
             devs += ls_devs(f"l{k}", inp, f"O{k}", f"OB{k}")
             devs += [Dev(f"tn{k}", "n", 1.9, L5, [a, b, a], [f"O{k}"] * 2),
                      Dev(f"tp{k}", "p", 1.9, L5, [a, b, a], [f"OB{k}"] * 2)]
-        tiers.append(dict(devs=devs, mirror=(t == 1)))
+        tiers.append(dict(devs=devs, mirror=(t % 2 == 1)))
     ports = {ch[0]: ("M2", "t", None) for ch in VCG_CH}
     ports["VDPWR"] = ("M2", "t", None)
     for net in ("VS", "VU", "ATB", "VDAC", "UA0"):
@@ -166,7 +167,8 @@ def bias(ly, name="bias"):
           Dev("pd", "p", 1.9, LL, alt("VBP", "VDPWR", 4), ["VBP"] * 4),
           Dev("po", "p", 0.5, L5, ["VBP", "VDPWR"], ["RDEN"]),
           Dev("ip", "p", 1.0, L5, ["RDENB", "VDPWR"], ["RDEN"])]
-    tiers = [dict(devs=legs, vdd="VDPWR"), dict(devs=sw, vdd="VDPWR", mirror=True)]
+    tiers = [dict(devs=legs[:4], vdd="VDPWR"), dict(devs=legs[4:], vdd="VDPWR", mirror=True),
+             dict(devs=sw, vdd="VDPWR")]
     ports = {n: ("M2", "t", None) for n in ("RDEN", "IREF0", "IREF1", "IREF2", "IREF3",
                                              "CLMP0", "CLMP1", "VBP", "VCLAMP")}
     for n in ("VBN", "VA", "VB", "VC"):
