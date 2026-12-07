@@ -3,286 +3,230 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * fgflash_seq -- command sequencer: FSM, timer and datapath (ADDR, DATA,
- * FAILBITS, PULSES, ISPP code / verify scan counter) of the flash controller.
+ * PULSES) of the flash controller.
  *
- * Timer: th counts ticks, tl is the prescaler (cleared on every state change).
- *   settle (TCG)   : 16 * TCG clocks         (tick = 16 clocks, done at th = 0)
- *   sense  (TSENSE): 4 * TSENSE clocks       (tick = 4 clocks,  done at th = 0)
- *   pulse  (TPROG/TERASE): (m+1) << (4e)     (done at the tick with th = 0)
+ * Timer: tl is a free-running 12-bit prescaler (also the DAC and pump clock
+ * counter).  A tick of grid g is the clock where tl[4g-1:0] is all ones, i.e.
+ * every 16^g clocks.  On entry to a timed state th is loaded with N; it counts
+ * down on the ticks of the state's grid and the state ends on the tick where
+ * th = 0.  Every state ends on a tick, so a state that follows another timed
+ * state starts on its grid and lasts exactly (N+1) ticks:
+ *   settle (grid 2, N = TREAD[7:4])         N*256+1 .. (N+1)*256 clocks
+ *   sense  (grid 1, N = TREAD[3:0])         (N+1)*16 clocks, exact
+ *   pulse  (grid TPULSE[7:6], N = [5:0])    (N+1) << 4*E clocks, exact
+ * A settle that precedes a pulse also waits for a tick of the pulse grid.
+ *
+ * DATA is the program pattern and verify mask: a 0 bit is a bit to program
+ * (PRG = ~DATA during a program pulse).  Every verify sets the bits that read
+ * programmed (DATA |= ~DOUT); PROGRAM is done when DATA = 0xFF, so after a
+ * failed PROGRAM the 0 bits of DATA are the bits that did not program.
+ * In manual states PRG = ~DATA as well.
  */
 `default_nettype none
 
 module fgflash_seq (
-    input  wire       clk,
-    input  wire       rst_n,
+    input  wire        clk,
+    input  wire        rst_n,
     // register interface
-    input  wire [7:0] wdata,
-    input  wire       wr_q,
-    input  wire       w_cmd,
-    input  wire       w_addr,
-    input  wire       w_data,
-    input  wire       w_mem,
-    input  wire       w_vread,
-    input  wire       w_mode,
-    input  wire       mem_ld,       // MEM byte taken by the I2C slave
-    input  wire       mem_rd_wait,  // I2C slave stretching for MEM data
-    output wire       mem_rd_rdy,
-    output wire       mem_wr_rdy,
-    input  wire       wp,
+    input  wire [7:0]  wdata,
+    input  wire        wr_q,
+    input  wire        w_cmd,
+    input  wire        w_addr,
+    input  wire        w_data,
+    input  wire        w_mem,
+    input  wire        mem_ld,       // MEM byte taken by the I2C slave
+    input  wire        mem_rd_wait,  // I2C slave stretching for MEM data
+    output wire        mem_rd_rdy,
+    output wire        mem_wr_rdy,
     // configuration
-    input  wire [7:0] vprog,
-    input  wire [7:0] ispp,
-    input  wire [7:0] tprog,
-    input  wire [7:0] terase,
-    input  wire [7:0] npulse,
-    input  wire [7:0] tsense,
-    input  wire [7:0] tcg,
-    input  wire [7:0] repeat_n,
-    input  wire [4:0] mode,
-    input  wire [4:0] man_wl,
-    input  wire [7:0] man_prg,
-    input  wire [4:0] man_ctl,
+    input  wire [7:0]  tpulse,       // program / erase / manual pulse
+    input  wire [7:0]  tread,        // [7:4] settle, [3:0] sense
+    input  wire        vfy,          // MODE[0]
+    input  wire [3:0]  npulse,       // MODE[7:4]
+    input  wire [3:0]  man_ctl,      // [0] IOGND [1] RDEN [2] PEN [3] WL on
     // macro feedback
-    input  wire [7:0] dout,
-    input  wire       vcmp_q,
-    input  wire       bbm_idle,
+    input  wire [7:0]  dout,
+    input  wire        vcmp_q,
+    input  wire        bbm_idle,
     // state
-    output reg  [3:0] st,
-    output reg  [4:0] op,
-    output reg  [7:0] addr,
-    output reg  [7:0] data,
-    output reg  [7:0] fail,
-    output reg  [7:0] scan,
-    output reg  [4:0] pulses,
-    output reg        err,
-    output wire       busy,
-    output reg        pf_valid,
-    output reg        biased,
+    output reg  [3:0]  st,
+    output reg  [2:0]  op,
+    output reg  [7:0]  addr,
+    output reg  [7:0]  data,
+    output reg  [3:0]  pulses,
+    output reg         err,
+    output wire        busy,
     // decoded controls for the macro driver
-    output wire       g_r,          // read / verify states
-    output wire       g_p,          // program pulse states
-    output wire       g_e,          // erase states
-    output wire       g_m,          // manual states
-    output wire       idle,
-    output wire       standby,      // CG of ADDR's row held at the read level
-    output wire       e_sec,        // erase region: sector
-    output wire       e_chip,       // erase region: chip
-    output wire       op_prog,
-    output wire       op_erase,
-    output wire       op_rdt,       // READ / READ_DISTURB
-    output reg        o_rden,
-    output reg        o_prg,
-    output reg        o_pen
+    output wire        g_r,          // read / verify states
+    output wire        g_p,          // program states
+    output wire        g_e,          // erase states
+    output wire        g_m,          // manual states
+    output wire        idle,
+    output wire        e_sec,        // erase region: sector
+    output wire        e_chip,       // erase region: chip
+    output wire        op_read,
+    output reg         o_rden,
+    output reg         o_prg,
+    output reg         o_pen,
+    output reg  [11:0] tl            // free-running prescaler
 );
 
   localparam [3:0] IDLE   = 4'd0,  DECIDE = 4'd1,  PSET   = 4'd2,  PPULSE = 4'd3,
-                   RSET   = 4'd4,  RSENSE = 4'd5,  RNEXT  = 4'd6,  BEGIN  = 4'd7,
-                   EPSET  = 4'd8,  EPUMP  = 4'd9,  EPULSE = 4'd10, EDIS   = 4'd11,
+                   RSET   = 4'd4,  RSENSE = 4'd5,  BEGIN  = 4'd6,
+                   ESET   = 4'd8,  EPUMP  = 4'd9,  EPULSE = 4'd10, EDIS   = 4'd11,
                    MSET   = 4'd12, MPULSE = 4'd13, MHOLD  = 4'd14;
 
-  reg  [3:0]  st_nxt;
-  reg         memop;    // READ: prefetch for MEM ; PROGRAM: started by a MEM write
-  reg  [7:0]  th;
-  reg  [11:0] tl;
+  reg  [3:0] st_nxt;
+  reg        memop;    // PROGRAM started by a MEM write: ADDR++ at the end
+  reg        memv;     // DATA holds the sensed byte at ADDR (MEM read ready)
+  reg  [5:0] th;
+
+  wire s_idle   = (st == IDLE);
+  wire s_decide = (st == DECIDE);
+  wire s_pset   = (st == PSET);
+  wire s_ppulse = (st == PPULSE);
+  wire s_rset   = (st == RSET);
+  wire s_rsense = (st == RSENSE);
+  wire s_begin  = (st == BEGIN);
+  wire s_eset   = (st == ESET);
+  wire s_epump  = (st == EPUMP);
+  wire s_epulse = (st == EPULSE);
+  wire s_mset   = (st == MSET);
+  wire s_mpulse = (st == MPULSE);
+  wire s_mhold  = (st == MHOLD);
 
   // ---------------------------------------------------------------- decode
-  wire op_read  = (op == 5'h01);
-  assign op_prog  = (op == 5'h02) | (op == 5'h06);
-  assign op_erase = (op == 5'h03) | (op == 5'h04) | (op == 5'h05) | (op == 5'h07);
-  wire op_rdist = (op == 5'h08);
-  assign op_rdt = op_read | op_rdist;
-  wire single   = (op == 5'h06) | (op == 5'h07);
-  wire vfy_en   = mode[0] & ~single;
-  wire preread  = vfy_en & ~mode[4];
-  wire [3:0] npf   = op_prog ? npulse[3:0] : npulse[7:4];
-  wire [4:0] npmax = single ? 5'd1 : {(npf == 4'd0), npf};      // 0 means 16
-  wire [7:0] rmask = {e_chip, e_chip, e_chip | e_sec, e_chip | e_sec, 4'hF};
-  wire scan_last = &(scan | ~rmask);
+  assign op_read  = (op == 3'd1);
+  wire   op_prog  = (op == 3'd2);
+  assign e_sec    = (op == 3'd4);
+  assign e_chip   = (op == 3'd5);
 
-  assign idle   = (st == IDLE);
-  assign e_sec  = (op == 5'h04);
-  assign e_chip = (op == 5'h05);
-  assign g_r = (st == RSET) | (st == RSENSE) | (st == RNEXT);
-  assign g_p = (st == PSET) | (st == PPULSE);
-  assign g_e = (st[3:2] == 2'b10);
-  assign g_m = (st[3:2] == 2'b11);
-  assign standby = (idle | (st == BEGIN)) & op_rdt;
-
-  wire pf_run = ~idle & memop & op_read;
-  assign busy = ~idle & ~pf_run;
+  assign idle = s_idle;
+  assign busy = ~s_idle;
+  assign g_r  = (st[3:1] == 3'b010);
+  assign g_p  = (st[3:1] == 3'b001);
+  assign g_e  = (st[3:2] == 2'b10);
+  assign g_m  = (st[3:2] == 2'b11);
 
   // ---------------------------------------------------------------- commands
-  wire c_pe    = (wdata[7:3] == 5'd0) & (wdata[2:0] >= 3'd2);            // 0x02..0x07
-  wire c_valid = c_pe | (wdata == 8'h01) | (wdata == 8'h08) | (wdata == 8'h10) | (wdata == 8'h11);
-  wire abort      = w_cmd & (wdata == 8'h12);
-  wire cmd_start  = w_cmd & c_valid & ~busy & ~(wp & c_pe);
-  wire cmd_rej    = w_cmd & c_valid & (busy | (wp & c_pe));
-  wire mem_wr_ok  = idle | pf_run;
-  wire memw_start = w_mem & mem_wr_ok & ~wp;
-  wire memw_rej   = w_mem & ~(mem_wr_ok & ~wp);
-  wire pf_start   = idle & ~wr_q & (mem_ld | (mem_rd_wait & ~pf_valid));
-  wire cancel     = abort | (wr_q & pf_run);   // any register write cancels a prefetch
+  wire c_op      = (wdata[7:3] == 5'd0) & (wdata[2:0] != 3'd0) & (wdata[2:1] != 2'b11);  // 0x01..0x05
+  wire c_man     = (wdata[7:1] == 7'h08);                          // 0x10, 0x11
+  wire abort     = w_cmd & (wdata == 8'h12);
+  wire cmd_go    = w_cmd & (c_op | c_man) & s_idle;
+  wire cmd_rej   = w_cmd & (c_op | c_man) & ~s_idle;
+  wire memw_go   = w_mem & s_idle;
+  wire memw_rej  = w_mem & ~s_idle;              // only possible in MANUAL_HOLD
+  wire memr_go   = s_idle & mem_rd_wait & ~memv & ~wr_q;
+  wire begin_go  = (cmd_go & ~c_man) | memw_go | memr_go;
 
-  assign mem_rd_rdy = pf_valid | (st == MHOLD);
-  assign mem_wr_rdy = mem_wr_ok | (st == MHOLD);
+  assign mem_rd_rdy = memv | s_mhold;
+  assign mem_wr_rdy = s_idle | s_mhold;
 
   // ---------------------------------------------------------------- timer
-  wire [1:0] t_e = (st == PPULSE) | (st == MPULSE) ? tprog[7:6] :
-                   (st == EPUMP)  | (st == EPULSE) ? terase[7:6] : 2'd1;
-  wire t_pmode = (st == PPULSE) | (st == MPULSE) | (st == EPUMP) | (st == EPULSE);
-  wire tick = (st == RSENSE) ? (&tl[1:0]) :
-              (t_e == 2'd0)  ? 1'b1 :
-              (t_e == 2'd1)  ? (&tl[3:0]) :
-              (t_e == 2'd2)  ? (&tl[7:0]) : (&tl[11:0]);
-  wire t_zero = (th == 8'd0);
-  wire t_done = t_zero & (tick | ~t_pmode);
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) tl <= 12'd0;
+    else        tl <= tl + 12'd1;
+  end
+
+  wire tk1 = &tl[3:0];            // every 16 clocks
+  wire tk2 = tk1 & (&tl[7:4]);    // every 256
+  wire tk3 = tk2 & (&tl[11:8]);   // every 4096
+  reg  tick_p;                    // tick of the pulse grid
+  always @(*) begin
+    case (tpulse[7:6])
+      2'd0:    tick_p = 1'b1;
+      2'd1:    tick_p = tk1;
+      2'd2:    tick_p = tk2;
+      default: tick_p = tk3;
+    endcase
+  end
+
+  wire t_pulse = s_epump | s_epulse | s_ppulse | s_mpulse;
+  wire t_pre   = s_pset | s_eset | s_mset;
+  wire tick    = t_pulse ? tick_p : (s_rsense ? tk1 : tk2);
+  wire t_zero  = (th == 6'd0);
+  wire adv     = t_zero & tick & bbm_idle & (tick_p | ~t_pre);   // a timed state ends
+  wire e_go    = s_epump & vcmp_q & tick_p & bbm_idle;           // pump at target
+  wire untimed = s_idle | s_decide | s_begin;
+
+  // time of the state that follows the current one
+  wire [5:0] tval = s_rset                 ? {2'b00, tread[3:0]} :
+                    (t_pre | s_epump)      ? tpulse[5:0] : {2'b00, tread[7:4]};
+
+  always @(posedge clk) begin
+    if (untimed | adv | e_go) th <= tval;
+    else if (tick & ~t_zero)  th <= th - 6'd1;
+  end
 
   // ---------------------------------------------------------------- next state
-  wire rdist_end = op_rdist & (&scan) & (fail == 8'd1);
-  wire ok_vfy    = vfy_en & (fail == 8'd0);
-  wire lim       = (pulses == npmax);
+  wire chk = vfy & op_prog;                    // verified PROGRAM
+  wire ok  = chk & (&data);
+  wire lim = (pulses == npulse);
+  wire fin = s_decide & (ok | lim);
 
   always @(*) begin
     st_nxt = st;
     case (st)
-      BEGIN: begin
-        if (op_read) st_nxt = RSET;
-        else if (op_rdist) st_nxt = (repeat_n == 8'd0) ? IDLE : RSET;
-        else if (op_prog | op_erase) st_nxt = preread ? RSET : DECIDE;
-        else if (op == 5'h10) st_nxt = MSET;
-        else if (op == 5'h11) st_nxt = MHOLD;
-        else st_nxt = IDLE;
-      end
-      RSET:   if (t_done & bbm_idle) st_nxt = RSENSE;
-      RSENSE: if (t_done) begin
-        if (op_read) st_nxt = IDLE;
-        else if (op_rdist) st_nxt = rdist_end ? IDLE : RNEXT;
-        else if (op_prog | scan_last) st_nxt = DECIDE;
-        else st_nxt = (scan[3:0] == 4'hF) ? RSET : RNEXT;   // new row: settle CG
-      end
-      RNEXT:  st_nxt = RSENSE;
-      DECIDE: st_nxt = (ok_vfy | lim) ? IDLE : (op_prog ? PSET : EPSET);
-      PSET:   if (t_done & bbm_idle) st_nxt = PPULSE;
-      PPULSE: if (t_done) st_nxt = vfy_en ? RSET : DECIDE;
-      EPSET:  if (t_done & bbm_idle) st_nxt = EPUMP;
-      EPUMP:  if (vcmp_q) st_nxt = EPULSE;
-              else if (t_done) st_nxt = EDIS;                  // pump timeout
-      EPULSE: if (t_done) st_nxt = EDIS;
-      EDIS:   if (t_done) st_nxt = err ? IDLE : (vfy_en ? RSET : DECIDE);
-      MSET:   if (t_done & bbm_idle) st_nxt = MPULSE;
-      MPULSE: if (t_done) st_nxt = IDLE;
+      BEGIN:  st_nxt = (op_read | chk) ? RSET : DECIDE;
+      RSET:   if (adv) st_nxt = RSENSE;
+      RSENSE: if (adv) st_nxt = op_read ? IDLE : DECIDE;
+      DECIDE: st_nxt = (ok | lim) ? IDLE : (op_prog ? PSET : ESET);
+      PSET:   if (adv) st_nxt = PPULSE;
+      PPULSE: if (adv) st_nxt = vfy ? RSET : DECIDE;
+      ESET:   if (adv) st_nxt = EPUMP;
+      EPUMP:  if (e_go) st_nxt = EPULSE;
+              else if (adv) st_nxt = IDLE;                     // pump timeout
+      EPULSE: if (adv) st_nxt = EDIS;
+      EDIS:   if (adv) st_nxt = DECIDE;
+      MSET:   if (adv) st_nxt = MPULSE;
+      MPULSE: if (adv) st_nxt = IDLE;
       default: ;  // IDLE, MHOLD
     endcase
-    if (wr_q & pf_run) st_nxt = IDLE;
-    if (cmd_start | memw_start | pf_start) st_nxt = BEGIN;
+    if (begin_go) st_nxt = BEGIN;
+    if (cmd_go & c_man) st_nxt = wdata[0] ? MHOLD : MSET;
     if (abort) st_nxt = IDLE;
   end
 
-  // timer value for the state being entered
-  reg [7:0] tval;
-  always @(*) begin
-    case (st_nxt)
-      RSET:           tval = (op_rdt & biased) ? 8'd0 : tcg;
-      RSENSE:         tval = tsense;
-      PPULSE, MPULSE: tval = {2'b00, tprog[5:0]};
-      EPUMP, EPULSE:  tval = {2'b00, terase[5:0]};
-      default:        tval = tcg;
-    endcase
-  end
-
-  always @(posedge clk) begin
-    if ((st_nxt != st) | idle) begin
-      th <= tval;
-      tl <= 12'd0;
-    end else begin
-      tl <= tl + 12'd1;
-      if (tick & ~t_zero) th <= th - 8'd1;
-    end
-  end
-
   // ---------------------------------------------------------------- datapath
-  wire [8:0] scan_sum = {1'b0, scan} + {1'b0, (op_prog ? ispp : 8'd1)};
-  wire       fin_memw = (st_nxt == IDLE) & ~idle & op_prog & memop & ~abort;
-  wire       addr_step = mem_ld | fin_memw;
-  // an erase verify pass starts: scan <- region base, fail <- 0
-  wire       vstart = op_erase & (((st == BEGIN) & preread) | ((st == EDIS) & t_done & ~err & vfy_en));
+  wire addr_step = (mem_ld & s_idle) | (memop & fin);
+  wire s_wr      = s_idle | s_mhold;      // ADDR / DATA writable
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      st       <= IDLE;
-      op       <= 5'd0;
-      memop    <= 1'b0;
-      biased   <= 1'b0;
-      pf_valid <= 1'b0;
-      err      <= 1'b0;
-      pulses   <= 5'd0;
-      fail     <= 8'd0;
-      scan     <= 8'd0;
-      addr     <= 8'd0;
-      data     <= 8'hFF;
+      st     <= IDLE;
+      op     <= 3'd0;
+      memop  <= 1'b0;
+      memv   <= 1'b0;
+      err    <= 1'b0;
+      pulses <= 4'd0;
+      addr   <= 8'd0;
+      data   <= 8'hFF;
     end else begin
       st <= st_nxt;
 
-      if (cmd_start | memw_start | pf_start) begin
-        op       <= cmd_start ? wdata[4:0] : memw_start ? 5'h02 : 5'h01;
-        memop    <= ~cmd_start;
-        pf_valid <= 1'b0;
-      end
-      if (cmd_start | (w_addr & ~busy)) err <= 1'b0;   // MEM-write bursts accumulate err
-      if (cmd_rej | memw_rej) err <= 1'b1;
-
-      if (w_addr & ~busy) addr <= wdata;
-      if ((w_data & ~busy) | (w_mem & mem_wr_ok)) data <= wdata;
-
-      if (!cancel) begin
-        case (st)
-          BEGIN: begin
-            if (op_prog | op_erase) pulses <= 5'd0;
-            if (op_prog) begin
-              fail <= ~data;
-              scan <= vprog;
-            end
-            if (op_erase) fail <= 8'hFF;
-            if (op_rdist) begin
-              fail <= repeat_n;
-              scan <= 8'd0;
-            end
-          end
-          RSET: if (t_done & bbm_idle & op_rdt) biased <= 1'b1;
-          RSENSE: if (t_done) begin
-            if (op_rdt) data <= dout;
-            if (op_read) pf_valid <= 1'b1;
-            if (op_prog) fail <= fail & dout;
-            if (op_erase) fail <= fail | ~dout;
-            if (op_rdist | (op_erase & ~scan_last)) scan <= scan_sum[7:0];
-            if (op_rdist & (&scan)) fail <= fail - 8'd1;
-          end
-          DECIDE: if (~ok_vfy & lim & vfy_en) err <= 1'b1;
-          PPULSE: if (t_done) begin
-            pulses <= pulses + 5'd1;
-            scan   <= scan_sum[8] ? 8'hFF : scan_sum[7:0];   // ISPP, saturating
-          end
-          EPUMP:  if (~vcmp_q & t_done) err <= 1'b1;         // pump timeout
-          EPULSE: if (t_done) pulses <= pulses + 5'd1;
-          default: ;
-        endcase
-        if (vstart) begin
-          scan <= addr & ~rmask;
-          fail <= 8'd0;
-        end
-      end
-
-      if (addr_step) addr <= addr + 8'd1;
-
-      // invalidation of read standby / prefetch (last: wins over the sets above)
-      if ((st == BEGIN) & ~op_rdt) biased <= 1'b0;
-      if (w_addr | w_vread | w_mode | abort | (addr_step & (addr[3:0] == 4'hF)))
-        biased <= 1'b0;
-      if (wr_q | addr_step | abort) pf_valid <= 1'b0;
-      if (abort) begin
-        op    <= 5'h12;
+      if (cmd_go) begin
+        op    <= wdata[2:0] & {3{~wdata[4]}};
         memop <= 1'b0;
       end
+      if (memw_go | memr_go) begin
+        op    <= memw_go ? 3'd2 : 3'd1;
+        memop <= memw_go;
+      end
+      if (cmd_go | (w_addr & s_idle)) err <= 1'b0;
+      if (cmd_rej | memw_rej | (fin & chk & ~ok) | (s_epump & adv & ~e_go)) err <= 1'b1;
+
+      if ((w_data & s_wr) | memw_go) data <= wdata;
+      if (s_rsense & adv) data <= op_read ? dout : (data | ~dout);
+
+      if (s_begin) pulses <= 4'd0;
+      if ((s_ppulse | s_epulse) & adv) pulses <= pulses + 4'd1;
+
+      if (w_addr & s_wr) addr <= wdata;
+      if (addr_step) addr <= addr + 8'd1;
+
+      if (s_rsense & adv & op_read) memv <= 1'b1;
+      if (wr_q | mem_ld | begin_go | abort) memv <= 1'b0;
+      if (abort) memop <= 1'b0;
     end
   end
 
@@ -298,12 +242,10 @@ module fgflash_seq (
       o_prg  <= 1'b0;
       o_pen  <= 1'b0;
     end else begin
-      o_rden <= (st_nxt == RSENSE) | (n_m & man_ctl[1] & ~(|man_prg));
-      o_prg  <= ((st_nxt == PPULSE) | (n_mf & ~man_ctl[0] & ~man_ctl[1])) & ~wp;
-      o_pen  <= ((st_nxt == EPUMP) | (st_nxt == EPULSE) | (n_mf & man_ctl[2] & ~man_wl[4])) & ~wp;
+      o_rden <= (st_nxt == RSENSE) | (n_m & man_ctl[1]);
+      o_prg  <= (st_nxt == PPULSE) | (n_mf & ~man_ctl[0] & ~man_ctl[1]);
+      o_pen  <= (st_nxt == EPUMP) | (st_nxt == EPULSE) | (n_mf & man_ctl[2] & ~man_ctl[3]);
     end
   end
-
-  wire _unused = &{mode[3:1], man_wl[3:0], man_ctl[4:3], 1'b0};
 
 endmodule

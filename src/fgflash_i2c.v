@@ -26,7 +26,7 @@
 
 module fgflash_i2c #(
     parameter [6:0] ADDR    = 7'h20,
-    parameter [5:0] MEM_PTR = 6'h05
+    parameter [4:0] MEM_PTR = 5'h05
 ) (
     input  wire       clk,
     input  wire       rst_n,
@@ -34,7 +34,7 @@ module fgflash_i2c #(
     input  wire       sda_i,
     output reg        scl_oe,
     output reg        sda_oe,
-    output reg  [5:0] ptr,
+    output reg  [4:0] ptr,
     output wire [7:0] wdata,
     output reg        wr_q,
     input  wire [7:0] rdata,
@@ -88,7 +88,7 @@ module fgflash_i2c #(
     if (!rst_n) begin
       st     <= S_IDLE;
       bc     <= 4'd0;
-      ptr    <= 6'd0;
+      ptr    <= 5'd0;
       pend   <= 1'b0;
       wr_q   <= 1'b0;
       sda_oe <= 1'b0;
@@ -116,7 +116,7 @@ module fgflash_i2c #(
             S_ADDR: if (sr[7:1] == ADDR) sda_oe <= 1'b1;
                     else st <= S_IDLE;
             S_PTR: begin
-              ptr    <= sr[5:0];
+              ptr    <= sr[4:0];
               sda_oe <= 1'b1;
             end
             S_RD:   sda_oe <= 1'b0;
@@ -132,7 +132,7 @@ module fgflash_i2c #(
             S_PTR: begin st <= S_WR; sda_oe <= 1'b0; end
             S_WR: begin
               sda_oe <= 1'b0;
-              if (!is_mem) ptr <= ptr + 6'd1;
+              if (!is_mem) ptr <= ptr + 5'd1;
             end
             default: ;
           endcase
@@ -149,7 +149,7 @@ module fgflash_i2c #(
           pend   <= 1'b0;
           sr     <= rdata;
           sda_oe <= ~rdata[7];
-          if (!is_mem) ptr <= ptr + 6'd1;
+          if (!is_mem) ptr <= ptr + 5'd1;
           if (st != S_RD) st <= S_RD;
         end
         if (wr_go) begin

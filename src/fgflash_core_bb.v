@@ -32,13 +32,13 @@ module fgflash_core (
     input  wire [1:0]  CLMP,   // bit-line clamp level
     input  wire [3:0]  SSEL,   // VCG_SEL source (one-hot): GND, VAPWR, VDAC, ua[0]
     input  wire [3:0]  USEL,   // VCG_UNSEL source (one-hot), same encoding
-    input  wire        DACD,   // sigma-delta bitstream (VDAC = 5 V x density)
+    input  wire        DACD,   // DAC bitstream (VDAC = 5 V x density)
     input  wire        PEN,    // pump enable
     input  wire        PCLK,   // pump clock
     input  wire        PDIS,   // discharge VEE
     input  wire [8:0]  ATEST,  // analog test bus: [7:0] IO line i, [8] VDAC
     output wire [7:0]  DOUT,   // sense amp outputs, 1 = erased (conducting)
-    output wire        VCMP,   // continuous comparator: 1 = VEE/3 > VDAC
+    output wire        VCMP,   // continuous comparator: 1 = VEE/4 > VDAC
     inout  wire        UA0,    // external CG force
     inout  wire        UA1     // analog test bus
 );

@@ -5,8 +5,7 @@
  * tt_um_rhgndf_fgflash -- GF180 floating-gate flash with I2C controller.
  *
  * Pins:
- *   ui[0]   WP     1 = block program / erase
- *   uo[7:0] DBG    debug bus, selected by register DBG (0x17)
+ *   uo[7:0] status {busy, err, VCMP, PEN, RDEN, any PRG, WL on, DACD}
  *   uio[0]  INT    push-pull, high while busy
  *   uio[2]  SCL    I2C clock (open drain, stretched while MEM data not ready)
  *   uio[3]  SDA    I2C data (open drain)
@@ -48,7 +47,6 @@ module tt_um_rhgndf_fgflash (
       .sda_i (uio_in[3]),
       .scl_oe(scl_oe),
       .sda_oe(sda_oe),
-      .wp    (ui_in[0]),
       .busy  (busy),
       .dbg   (uo_out),
       .wl    (wl),
@@ -103,6 +101,6 @@ module tt_um_rhgndf_fgflash (
   assign uio_out = {7'b0000000, busy};
   assign uio_oe  = {4'b0000, sda_oe, scl_oe, 2'b01};
 
-  wire _unused = &{ena, ui_in[7:1], uio_in[7:4], uio_in[1:0], 1'b0};
+  wire _unused = &{ena, ui_in, uio_in[7:4], uio_in[1:0], 1'b0};
 
 endmodule
