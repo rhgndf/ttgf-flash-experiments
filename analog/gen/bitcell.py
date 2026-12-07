@@ -3,7 +3,10 @@
 Cell (one bit), all thin-oxide (3.3 V, 8 nm) devices, no Dualgate:
 
     CG  -||- FG          control gate: FG plate over P+ COMP in the row's CG n-well
-    EG  -||- FG          tunnel cap:   FG stem over P+ COMP in the shared EG n-well
+    EG  -||- FG          tunnel cap:   FG stem over a COMP strip in the shared EG n-well
+                         variant "p": P+ strip (PMOS-like, P+ poly FG emitter)
+                         variant "n": N+ strip (n-well varactor, N+ poly FG emitter,
+                         lower FN barrier -> faster erase at lower EG voltage)
     BL --[ FG ]--+--[ WL ]-- SL      read NMOS (gate = FG) + select NMOS (gate = WL)
 
 Program: CHE in the read NMOS (CG ~5 V, BL ~5 V, WL on).
@@ -91,9 +94,9 @@ def half_cell(c: Cell, p: P, x0: float, flip: bool):
     c.rect_c("V1", bx, ay, 0.26, 0.26)
 
 
-def row_unit(ly, p: P, name="fg_pair"):
-    """Two bits (one column pair) of one row, y in [0, PY]."""
-    c = Cell(ly, name)
+def row_unit(ly, p: P, tun="p", name=None):
+    """Two bits (one column pair) of one row, y in [0, PY]. tun = tunnel variant."""
+    c = Cell(ly, name or f"fg_pair_{tun}")
     W = 2 * p.px
     half_cell(c, p, 0.0, False)
     half_cell(c, p, 0.0, True)
@@ -109,7 +112,7 @@ def row_unit(ly, p: P, name="fg_pair"):
 
     # tunnel (EG) COMP strip, P+ implant, island contacts at x=0 and x=px
     c.rect("COMP", 0, p.eg_c0, W, p.eg_c1)
-    c.rect("PPLUS", 0, 0, W, p.np_lo)
+    c.rect("PPLUS" if tun == "p" else "NPLUS", 0, 0, W, p.np_lo)
     c.rect("NWELL", 0, 0, W, p.eg_nw1)
     ey = (p.eg_c0 + p.eg_c1) / 2
     for x in (0.0, p.px):
@@ -136,7 +139,7 @@ def row_unit(ly, p: P, name="fg_pair"):
     return c
 
 
-def quad(ly, p: P, unit, name="fg_quad"):
+def quad(ly, p: P, unit, name):
     """2 columns x 2 rows: unit mirrored about the shared EG n-well axis."""
     c = Cell(ly, name)
     c.place(unit, 0, 0)
@@ -144,12 +147,12 @@ def quad(ly, p: P, unit, name="fg_quad"):
     return c
 
 
-def strap_unit(ly, p: P, ws=2.0, left=True, right=True, name=None):
+def strap_unit(ly, p: P, ws=2.0, left=True, right=True, tun="p", name=None):
     """Tap column for one row unit: n-well taps for CG/EG, substrate tap, VSS M2.
 
     `left`/`right` say whether a bit pair abuts that side (then the P+ island
     and its contact at the shared boundary are completed here)."""
-    c = Cell(ly, name or f"fg_strap_{int(left)}{int(right)}")
+    c = Cell(ly, name or f"fg_strap_{tun}{int(left)}{int(right)}")
     ey = (p.eg_c0 + p.eg_c1) / 2
     cy = (p.cg_c0 + p.cg_c1) / 2
     ay = (p.act0 + p.act1) / 2
@@ -171,6 +174,9 @@ def strap_unit(ly, p: P, ws=2.0, left=True, right=True, name=None):
     # implants: P+ everywhere (stubs, substrate tap) except N+ over the well taps
     np0, np1 = t0 - 0.2, t1 + 0.2
     for (y0, y1) in ((0, p.np_lo), (p.np_hi, p.py)):
+        if y0 == 0 and tun == "n":        # n-variant EG band is N+ throughout
+            c.rect("NPLUS", 0, y0, ws, y1)
+            continue
         c.rect("NPLUS", np0, y0, np1, y1)
         c.rect("PPLUS", 0, y0, np0, y1)
         c.rect("PPLUS", np1, y0, ws, y1)
@@ -187,36 +193,44 @@ def strap_unit(ly, p: P, ws=2.0, left=True, right=True, name=None):
     return c
 
 
-def array(ly, p: P, rows, cols, strap_every=8, ws=2.0, name="fg_array"):
+def array(ly, p: P, rows, cols, strap_every=8, ws=2.0, tun=None, name="fg_array"):
     """rows x cols bits. rows must be even, cols a multiple of 2*strap_every.
+    tun: tunnel variant per row pair (string of "p"/"n", default all "p").
 
     Returns (cell, info) where info has the x of every bit line and the y of
     every row's CG/WL/EG lines (relative to the array origin at the bottom-left).
     """
     assert rows % 2 == 0 and cols % (2 * strap_every) == 0
-    unit = row_unit(ly, p)
-    q = quad(ly, p, unit)
-    s_mid = quad(ly, p, strap_unit(ly, p, ws, True, True), "fg_strap_q11")
-    s_l = quad(ly, p, strap_unit(ly, p, ws, False, True), "fg_strap_q01")
-    s_r = quad(ly, p, strap_unit(ly, p, ws, True, False), "fg_strap_q10")
+    nq = rows // 2
+    tun = tun or "p" * nq
+    assert len(tun) == nq
+    parts = {}
+    for t in set(tun):
+        parts[t] = dict(
+            q=quad(ly, p, row_unit(ly, p, t), f"fg_quad_{t}"),
+            mid=quad(ly, p, strap_unit(ly, p, ws, True, True, t), f"fg_strap_q{t}11"),
+            l=quad(ly, p, strap_unit(ly, p, ws, False, True, t), f"fg_strap_q{t}01"),
+            r=quad(ly, p, strap_unit(ly, p, ws, True, False, t), f"fg_strap_q{t}10"))
     c = Cell(ly, name)
     npairs = cols // 2
     nseg = npairs // strap_every
-    nq = rows // 2
-    qy0 = p.py                      # quad origin is its EG axis
     x = 0.0
     bl_x, vss_x = [], []
     for s in range(nseg + 1):
-        strap = s_l if s == 0 else (s_r if s == nseg else s_mid)
-        c.place_array(strap, x, qy0, 1, nq, 0, 2 * p.py)
+        kind = "l" if s == 0 else ("r" if s == nseg else "mid")
+        for qi, t in enumerate(tun):     # quad origin is its EG axis
+            c.place(parts[t][kind], x, p.py + qi * 2 * p.py)
         vss_x.append(x + ws / 2)
         x += ws
         if s == nseg:
             break
-        c.place_array(q, x, qy0, strap_every, nq, 2 * p.px, 2 * p.py)
+        for qi, t in enumerate(tun):
+            c.place_array(parts[t]["q"], x, p.py + qi * 2 * p.py, strap_every, 1,
+                          2 * p.px, 2 * p.py)
         for k in range(strap_every):
             bl_x += [x + 2 * k * p.px + p.bl_x, x + 2 * k * p.px + 2 * p.px - p.bl_x]
         x += strap_every * 2 * p.px
+    qy0 = p.py
     rows_y = []
     for r in range(rows):
         axis = qy0 + (r // 2) * 2 * p.py
@@ -249,8 +263,11 @@ def label_array(c: Cell, p: P, info, rows, cols):
         c.label("M2_LBL", "VSS", x, 0.2)
 
 
-def array_netlist(p: P, rows, cols, name="fg_array"):
-    """Reference SPICE netlist of the array, for LVS."""
+def array_netlist(p: P, rows, cols, tun=None, name="fg_array"):
+    """Reference SPICE netlist of the array, for LVS. The n-variant tunnel
+    varactor (N+ poly over N+ in n-well, no MOS-cap marker) is not an extracted
+    device, so it does not appear here."""
+    tun = tun or "p" * (rows // 2)
     pins = ([f"CG{r}" for r in range(rows)] + [f"WL{r}" for r in range(rows)]
             + [f"EG{r}" for r in range(rows)] + [f"BL{c}" for c in range(cols)]
             + [f"SL{k}" for k in range(cols // 2)] + ["VSS"])
@@ -263,6 +280,7 @@ def array_netlist(p: P, rows, cols, name="fg_array"):
             L.append(f"Mrd_{r}_{c} BL{c} {fg} {x} VSS nfet_03v3 W={p.w}u L={p.l_fg}u")
             L.append(f"Msl_{r}_{c} {x} WL{r} SL{c // 2} VSS nfet_03v3 W={p.w}u L={p.l_sel}u")
             L.append(f"Mcg_{r}_{c} CG{r} {fg} CG{r} CG{r} pfet_03v3 W={p.h_cg}u L={wp:.3f}u")
-            L.append(f"Meg_{r}_{c} {eg} {fg} {eg} {eg} pfet_03v3 W={p.h_t}u L={p.l_fg}u")
+            if tun[r // 2] == "p":
+                L.append(f"Meg_{r}_{c} {eg} {fg} {eg} {eg} pfet_03v3 W={p.h_t}u L={p.l_fg}u")
     L.append(".ENDS")
     return "\n".join(L) + "\n"
