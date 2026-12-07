@@ -11,10 +11,11 @@ Note: `docs/architecture.md` assumes VAPWR = 5.0 V; TT's product facts
 up to VIO", so confirm the GF180 VAPWR level with TT.
 
 Status of the committed result (`flow/harden.sh --rtl src --macro real`, run
-`wide4`, real `fgflash_core` macro): route DRC 0, Magic DRC 0 (DEF/LEF view),
+`simp3`, real `fgflash_core` macro as built by `analog/gen/macro.py`, which is
+deterministic): route DRC 0, Magic DRC 0 (DEF/LEF view),
 antenna 0, LVS (`lvs_check.py`) match, hold met at all 9 corners. Setup at the
 20 ns (50 MHz) clock: +5.8 ns at the typical corners (the PDK's signoff
-corners, `TIMING_VIOLATION_CORNERS = *tt*`), +9.9 ns fast, -6.1 ns at
+corners, `TIMING_VIOLATION_CORNERS = *tt*`), +9.9 ns fast, -5.8 ns at
 ss/125 C/3.0 V (there the limit is ~38 MHz). STA reports 3 max-capacitance
 violations (0.21-0.23 pF against 0.2 pF) on row-decode buffers whose nets run
 to the row pins at the macro's left end, and max-slew violations only at the
