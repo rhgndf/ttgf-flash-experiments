@@ -14,11 +14,14 @@
  *   ua[1]   analog test bus (ATEST)
  */
 `default_nettype none
+/* verilator lint_off DECLFILENAME */
 
 module tt_um_rhgndf_fgflash (
-    input  wire       VGND,
-    input  wire       VDPWR,    // 3.3v
-    input  wire       VAPWR,    // 5v
+`ifdef USE_POWER_PINS
+    inout  wire       VGND,
+    inout  wire       VDPWR,    // 3.3 V
+    inout  wire       VAPWR,    // 5.0 V
+`endif
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
     input  wire [7:0] uio_in,
@@ -67,10 +70,13 @@ module tt_um_rhgndf_fgflash (
       .vcmp  (vcmp)
   );
 
-  fgflash_core core (
+  // instance name u_core is fixed by the hardening flow (flow/README.md)
+  fgflash_core u_core (
+`ifdef USE_POWER_PINS
       .VDPWR(VDPWR),
       .VAPWR(VAPWR),
       .VGND (VGND),
+`endif
       .WL   (wl),
       .CGS  (cgs),
       .CS   (cs),

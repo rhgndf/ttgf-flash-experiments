@@ -41,8 +41,7 @@ module fgflash_i2c #(
     output wire       rd_ld,       // a byte was taken from rdata (ptr still old)
     input  wire       mem_rd_rdy,
     input  wire       mem_wr_rdy,
-    output wire       mem_rd_wait, // stretching, waiting for MEM read data
-    output wire [3:0] dbg
+    output wire       mem_rd_wait  // stretching, waiting for MEM read data
 );
 
   // ---------------------------------------------------------------- input sync
@@ -84,7 +83,6 @@ module fgflash_i2c #(
 
   assign rd_ld       = rd_go & ~start & ~stop;
   assign mem_rd_wait = pend & (st == S_RD);
-  assign dbg         = {scl_f, sda_f, pend, st == S_RD};
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -109,7 +107,7 @@ module fgflash_i2c #(
 
         if (scl_rise) begin
           bc <= bc + 4'd1;
-          if (~bc[3] & (st != S_RD)) sr <= {sr[6:0], sda_n};
+          if (~bc[3]) sr <= {sr[6:0], sda_n};   // receive; transmit just shifts out
           if ((st == S_RD) & (bc == 4'd8) & sda_n) st <= S_IDLE;  // master NACK
         end
 
@@ -140,10 +138,7 @@ module fgflash_i2c #(
           endcase
         end
 
-        if (scl_fall & (st == S_RD) & (bc != 4'd8) & (bc != 4'd9)) begin
-          sda_oe <= ~sr[6];
-          sr     <= {sr[6:0], 1'b1};
-        end
+        if (scl_fall & (st == S_RD) & ~bc[3]) sda_oe <= ~sr[7];  // next bit (1..7)
 
         // byte boundaries that may stretch
         if ((rd_bound | wr_bound) & ~(rd_go | wr_go)) begin

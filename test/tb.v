@@ -32,9 +32,11 @@ module tb ();
   wire [7:0] uio_in = {uio_ext[7:4], sda_bus, scl_bus, uio_ext[1:0]};
   wire int_pin = uio_out[0] & uio_oe[0];
 
+`ifdef GL_TEST
   wire VGND = 1'b0;
   wire VDPWR = 1'b1;
   wire VAPWR = 1'b1;
+`endif
 
   initial begin
     scl_m = 1'b1;
@@ -43,9 +45,12 @@ module tb ();
   end
 
   tt_um_rhgndf_fgflash user_project (
+      // Include power ports for the Gate Level test:
+`ifdef GL_TEST
       .VGND   (VGND),
       .VDPWR  (VDPWR),
       .VAPWR  (VAPWR),
+`endif
       .ui_in  (ui_in),
       .uo_out (uo_out),
       .uio_in (uio_in),

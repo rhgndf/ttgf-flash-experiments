@@ -35,7 +35,7 @@ RW_MASK = {
     ADDR: 0xFF, DATA: 0xFF,
     VREAD: 0xFF, VPV: 0xFF, VEV: 0xFF, VPROG: 0xFF, VERASE: 0xFF, ISPP: 0xFF,
     TPROG: 0xFF, TERASE: 0xFF, NPULSE: 0xFF, SENSE: 0x3F, TSENSE: 0xFF, TCG: 0xFF,
-    PUMP: 0x1F, MODE: 0x1F, ATEST: 0x1F, DBG: 0x07, REPEAT: 0xFF,
+    PUMP: 0x1F, MODE: 0x1F, ATEST: 0x1F, DBG: 0x03, REPEAT: 0xFF,
     MAN_WL: 0x2F, MAN_CGS0: 0xFF, MAN_CGS1: 0xFF, MAN_CS: 0x8F, MAN_PRG: 0xFF,
     MAN_SRC: 0xFF, MAN_CTL: 0x1F, MAN_DAC: 0xFF,
 }
@@ -48,7 +48,7 @@ class Env:
         self.dut = dut
         self.period_ns = period_ns
         self.i2c = i2c
-        self.core = dut.user_project.core
+        self.core = dut.user_project.u_core
 
     async def wr(self, ptr, *data):
         await self.i2c.write_regs(ptr, list(data))
@@ -110,7 +110,7 @@ async def setup(dut, period_ns=20, i2c_hz=1_000_000):
     dut.uio_ext.value = 0
     dut.scl_m.value = 1
     dut.sda_m.value = 1
-    core = dut.user_project.core
+    core = dut.user_project.u_core
     core.check_en.value = 0
     core.reinit.value = 1          # fresh erased array for every test
     dut.rst_n.value = 0
@@ -376,7 +376,7 @@ async def test_pump_regulation(dut):
     await env.wr(ADDR, 0x95)
     await env.cmd(C_ERASE_PULSE)
     # wait until the pump reached the target (VCMP seen), then observe
-    while int(dut.user_project.vcmp.value) == 0:
+    while int(dut.user_project.u_core.VCMP.value) == 0:
         await ClockCycles(dut.clk, 50)
     target = 3 * 5000.0 * 0x9A / 256
     vmin, vmax, gated = 1e9, 0, 0
@@ -384,13 +384,13 @@ async def test_pump_regulation(dut):
         await ClockCycles(dut.clk, 20)
         v = float(core.vee.value)
         vmin, vmax = min(vmin, v), max(vmax, v)
-        assert int(dut.user_project.pen.value) == 1
-        assert int(dut.user_project.wl.value) == 0
+        assert int(dut.user_project.u_core.PEN.value) == 1
+        assert int(dut.user_project.u_core.WL.value) == 0
     dut._log.info(f"VEE regulated {vmin:.0f}..{vmax:.0f} mV (target {target:.0f})")
     assert target * 0.95 < vmin and vmax < target * 1.05
     await env.wait_idle()
-    assert int(dut.user_project.pen.value) == 0
-    assert int(dut.user_project.pdis.value) == 1
+    assert int(dut.user_project.u_core.PEN.value) == 0
+    assert int(dut.user_project.u_core.PDIS.value) == 1
     assert await env.rd(PULSES) == 1
     assert await env.read_byte(0x95) == 0xFF
     env.check_rules()
@@ -414,6 +414,8 @@ async def test_write_protect(dut):
     await env.wr(ADDR, 0x50)
     await env.wr(MEM, 0x00)
     assert (await env.status()) & 0x02
+    await env.wr(ADDR, 0x50)                 # writing ADDR clears err
+    assert (await env.status()) & 0x02 == 0
     assert await env.read_byte(0x50) == 0xFF
     # manual mode cannot drive PRG/PEN either
     await env.wr(MAN_WL, 0x20)
@@ -421,8 +423,8 @@ async def test_write_protect(dut):
     await env.wr(MAN_CTL, 0x04)
     await env.cmd(C_MANUAL_HOLD)
     await ClockCycles(dut.clk, 10)
-    assert int(dut.user_project.prg.value) == 0
-    assert int(dut.user_project.pen.value) == 0
+    assert int(dut.user_project.u_core.PRG.value) == 0
+    assert int(dut.user_project.u_core.PEN.value) == 0
     await env.cmd(C_ABORT)
     dut.ui_in.value = 0
     await ClockCycles(dut.clk, 2)
@@ -440,19 +442,19 @@ async def test_busy_and_abort(dut):
     await env.cmd(C_ERASE_PULSE)
     await ClockCycles(dut.clk, 3000)
     assert env.busy()
-    assert int(dut.user_project.pen.value) == 1
+    assert int(dut.user_project.u_core.PEN.value) == 1
     await env.cmd(C_READ)
     st = await env.status()
     assert st & 0x03 == 0x03                  # busy + err (rejected)
     await env.cmd(C_ABORT)
     await ClockCycles(dut.clk, 2)
     assert not env.busy()
-    assert int(dut.user_project.pen.value) == 0
-    assert int(dut.user_project.pdis.value) == 1
+    assert int(dut.user_project.u_core.PEN.value) == 0
+    assert int(dut.user_project.u_core.PDIS.value) == 1
     assert await env.rd(CMD) == C_ABORT
     await ClockCycles(dut.clk, 10)
-    assert int(dut.user_project.ssel.value) == 0b0001
-    assert int(dut.user_project.usel.value) == 0b0001
+    assert int(dut.user_project.u_core.SSEL.value) == 0b0001
+    assert int(dut.user_project.u_core.USEL.value) == 0b0001
     env.check_rules()
 
 
@@ -464,7 +466,7 @@ async def test_read_disturb(dut):
 
     async def count_rden():
         while True:
-            await RisingEdge(dut.user_project.rden)
+            await RisingEdge(dut.user_project.u_core.RDEN)
             count["n"] += 1
 
     await env.wr(TSENSE, 0x03)
@@ -489,58 +491,58 @@ async def test_manual(dut):
     up = dut.user_project
     # row 5, CG of rows 5 and 9 selected, column 3, SSEL=VDAC USEL=GND, DAC 0x80
     await env.wr(MAN_WL, 0x25, 0x20, 0x02, 0x83, 0x00, 0x14, 0x09, 0x80)
-    assert int(up.wl.value) == 0                 # not applied before the command
+    assert int(up.u_core.WL.value) == 0                 # not applied before the command
     await env.cmd(C_MANUAL_HOLD)
     await ClockCycles(dut.clk, 10)
     assert env.busy()
-    assert int(up.wl.value) == onehot(5)
-    assert int(up.cgs.value) == onehot(5) | onehot(9)
-    assert int(up.cs.value) == onehot(3)
-    assert int(up.ssel.value) == 0b0100
-    assert int(up.usel.value) == 0b0001
-    assert int(up.iognd.value) == 1 and int(up.rden.value) == 0
-    assert int(up.pen.value) == 0 and int(up.pdis.value) == 1
-    assert int(up.prg.value) == 0
+    assert int(up.u_core.WL.value) == onehot(5)
+    assert int(up.u_core.CGS.value) == onehot(5) | onehot(9)
+    assert int(up.u_core.CS.value) == onehot(3)
+    assert int(up.u_core.SSEL.value) == 0b0100
+    assert int(up.u_core.USEL.value) == 0b0001
+    assert int(up.u_core.IOGND.value) == 1 and int(up.u_core.RDEN.value) == 0
+    assert int(up.u_core.PEN.value) == 0 and int(up.u_core.PDIS.value) == 1
+    assert int(up.u_core.PRG.value) == 0
     # sense: RDEN on (IOGND off), RAW shows DOUT
     await env.wr(MAN_CTL, 0x0A)
     await Timer(20, unit="us")                   # VDAC settles to 2.5 V
-    assert int(up.rden.value) == 1 and int(up.iognd.value) == 0
+    assert int(up.u_core.RDEN.value) == 1 and int(up.u_core.IOGND.value) == 0
     assert await env.rd(RAW) == 0xFF
     # PRG is blocked while RDEN or IOGND are on
     await env.wr(MAN_PRG, 0x0F)
     await ClockCycles(dut.clk, 3)
-    assert int(up.prg.value) == 0 and int(up.rden.value) == 0
+    assert int(up.u_core.PRG.value) == 0 and int(up.u_core.RDEN.value) == 0
     await env.wr(MAN_CTL, 0x08)
     await ClockCycles(dut.clk, 3)
-    assert int(up.prg.value) == 0x0F
+    assert int(up.u_core.PRG.value) == 0x0F
     await env.wr(MAN_PRG, 0x00)
     # illegal (not one-hot) source select turns the switches off
     await env.wr(MAN_SRC, 0x16)
     await ClockCycles(dut.clk, 5)
-    assert int(up.ssel.value) == 0
+    assert int(up.u_core.SSEL.value) == 0
     # PEN is refused while a WL is on, allowed with WL off
     await env.wr(MAN_CTL, 0x14)
     await ClockCycles(dut.clk, 3)
-    assert int(up.pen.value) == 0
+    assert int(up.u_core.PEN.value) == 0
     await env.wr(MAN_WL, 0x05)
     await ClockCycles(dut.clk, 3)
-    assert int(up.pen.value) == 1 and int(up.pdis.value) == 0
+    assert int(up.u_core.PEN.value) == 1 and int(up.u_core.PDIS.value) == 0
     await ClockCycles(dut.clk, 100)
     assert int(env.core.pclk_edges.value) > 0
     await env.cmd(C_ABORT)
     await ClockCycles(dut.clk, 10)
     assert not env.busy()
-    assert int(up.wl.value) == 0 and int(up.pen.value) == 0 and int(up.cgs.value) == 0
-    assert int(up.ssel.value) == 1 and int(up.usel.value) == 1
+    assert int(up.u_core.WL.value) == 0 and int(up.u_core.PEN.value) == 0 and int(up.u_core.CGS.value) == 0
+    assert int(up.u_core.SSEL.value) == 1 and int(up.u_core.USEL.value) == 1
 
     # MANUAL: one TPROG-timed pulse after a TCG settle
     await env.wr(MAN_WL, 0x2A, 0x00, 0x04, 0x81, 0x01, 0x14, 0x00, 0xFF)
     for tprog, clocks in [(0x09, 10), (0x41, 32), (0x80, 256)]:
         await env.wr(TPROG, tprog)
         await env.cmd(C_MANUAL)
-        await RisingEdge(up.ctrl.o_prg)
+        await RisingEdge(up.u_core.prg_any)
         t0 = get_sim_time("ns")
-        await FallingEdge(up.ctrl.o_prg)
+        await FallingEdge(up.u_core.prg_any)
         width = round((get_sim_time("ns") - t0) / env.period_ns)
         assert width == clocks, f"TPROG={tprog:#04x}: {width} clocks"
         await env.wait_idle()
@@ -559,7 +561,7 @@ async def test_dac(dut):
         ones = 0
         for _ in range(1024):
             await RisingEdge(dut.clk)
-            ones += int(up.dacd.value)
+            ones += int(up.u_core.DACD.value)
         assert ones == 4 * code, f"code {code:#04x}: {ones} ones in 1024 clocks"
         v = float(env.core.vdac.value)
         exp = 5000.0 * code / 256

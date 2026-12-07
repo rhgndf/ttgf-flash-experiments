@@ -27,9 +27,11 @@
 `default_nettype none
 
 module fgflash_core (
+`ifdef USE_POWER_PINS
     inout  wire        VDPWR,
     inout  wire        VAPWR,
     inout  wire        VGND,
+`endif
     input  wire [15:0] WL,
     input  wire [15:0] CGS,
     input  wire [15:0] CS,
@@ -257,6 +259,7 @@ module fgflash_core (
     end
   end
 
-  wire _unused = &{VDPWR, VAPWR, VGND, IREF, CLMP, ATEST, UA0, UA1, 1'b0};
+  wire prg_any = |PRG;        // for the testbench (edge triggers on a 1-bit net)
+  wire _unused = &{IREF, CLMP, ATEST, UA0, UA1, 1'b0};
 
 endmodule

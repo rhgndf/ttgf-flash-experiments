@@ -6,14 +6,22 @@
  * level shifters, sense amps, sigma-delta DAC filter, erase charge pump and
  * comparator).  For synthesis only; simulation uses test/fgflash_core_model.v.
  * All digital pins are 3.3 V logic.
+ *
+ * Same pins as flow/stub/fgflash_core.v, which the hardening flow uses as the
+ * macro view.  Do not list this file in info.yaml source_files.
  */
 `default_nettype none
+/* verilator lint_off DECLFILENAME */
+/* verilator lint_off UNUSEDSIGNAL */
+/* verilator lint_off UNDRIVEN */
 
 (* blackbox *)
 module fgflash_core (
-    inout  wire        VDPWR,
-    inout  wire        VAPWR,
+`ifdef USE_POWER_PINS
+    inout  wire        VDPWR,   // 3.3 V
+    inout  wire        VAPWR,   // 5.0 V
     inout  wire        VGND,
+`endif
     input  wire [15:0] WL,     // word line per row, at most one high in read/program
     input  wire [15:0] CGS,    // 1: row CG = VCG_SEL bus, 0: VCG_UNSEL bus
     input  wire [15:0] CS,     // column select in each IO group (one-hot)

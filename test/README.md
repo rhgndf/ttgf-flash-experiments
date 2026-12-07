@@ -1,47 +1,40 @@
-# Sample testbench for a Tiny Tapeout project
+# Testbench for tt_um_rhgndf_fgflash
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
+cocotb 2.x with Icarus Verilog.
 
-## Setting up
+* `tb.v`: instantiates `tt_um_rhgndf_fgflash` and models the I2C wires as
+  wired-AND busses. The master drives `scl_m` / `sda_m`, the DUT drives
+  through `uio_oe`.
+* `fgflash_core_model.v`: behavioural model of the analog macro:
+  * per-cell Vth, CHE program, FN erase, read;
+  * RC-filtered sigma-delta VDAC, charge pump and VCMP.
 
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
+  It also checks the controller rules and counts each violation in
+  `violations`: SSEL/USEL break-before-make, PRG vs. IOGND/RDEN, WL/CS
+  one-hot, PEN/PCLK with WL=0, PDIS while PEN=0, and X on any input. Every
+  test fails if this count is not 0.
+* `i2c_master.py`: bit-banged open-drain I2C master that honours and counts
+  clock stretching.
+* `test.py`: the tests. They cover:
+  * registers at 100 kHz, 400 kHz and 1 MHz;
+  * READ, PROGRAM (with ISPP), MEM bursts, ERASE_ROW, ERASE_SECTOR and
+    ERASE_CHIP;
+  * pump regulation, WP, busy/ABORT and READ_DISTURB;
+  * MANUAL and MANUAL_HOLD, and the DAC;
+  * a run at a 10 MHz clock.
+
+The register and command reference is `../docs/registers.md`.
 
 ## How to run
 
-To run the RTL simulation:
-
 ```sh
 make -B
+python -m cocotb_tools.check_results results.xml
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
+The full suite takes about 3 minutes.
 
-Then run:
+Gate level: harden the project, copy the netlist to `gate_level_netlist.v`
+and run `make -B GATES=yes`. The macro model is used in both cases.
 
-```sh
-make -B GATES=yes
-```
-
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
-
-```sh
-make -B FST=
-```
-
-This will generate `tb.vcd` instead of `tb.fst`.
-
-## How to view the waveform file
-
-Using GTKWave
-
-```sh
-gtkwave tb.fst tb.gtkw
-```
-
-Using Surfer
-
-```sh
-surfer tb.fst
-```
+Waveforms: `gtkwave tb.fst tb.gtkw` or `surfer tb.fst`.
