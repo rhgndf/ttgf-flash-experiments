@@ -53,7 +53,7 @@ module fgflash_seq (
     output reg  [3:0]  st,
     output reg  [2:0]  op,
     output reg  [7:0]  addr,
-    output reg         bank,         // selected macro
+    output reg         bank,         // selected IO groups (0: 0-7, 1: 8-15)
     output reg  [7:0]  data,
     output reg  [3:0]  pulses,
     output reg         err,
@@ -226,9 +226,8 @@ module fgflash_seq (
 
       if (w_addr & s_wr) addr <= wdata;
       if (addr_step) addr <= addr + 8'd1;
-      // bank switch only while idle with SSEL/USEL settled at GND, so both
-      // macros see the idle drive at the moment of the switch
-      if (w_bank & s_idle & bbm_idle) bank <= wdata[0];
+      // BANK steers PRG / ATEST / DOUT only (the rows are shared); idle only
+      if (w_bank & s_idle) bank <= wdata[0];
 
       if (s_rsense & adv & op_read) memv <= 1'b1;
       if (wr_q | mem_ld | begin_go | abort) memv <= 1'b0;

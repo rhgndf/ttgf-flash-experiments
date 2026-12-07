@@ -5,15 +5,15 @@ cocotb 2.x with Icarus Verilog.
 * `tb.v`: instantiates `tt_um_rhgndf_fgflash` and models the I2C wires as
   wired-AND busses. The master drives `scl_m` / `sda_m`, the DUT drives
   through `uio_oe`.
-* `fgflash_core_model.v`: behavioural model of the analog macro (both banks,
-  `u_core0` and `u_core1`, are instances of it):
+* `fgflash_core_model.v`: behavioural model of the analog macro `u_core`
+  (16 IO groups x 16 rows, both banks):
   * per-cell Vth, CHE program, FN erase, read;
   * RC-filtered pulse-density VDAC, charge pump and VCMP (VEE/4 > VDAC).
 
   It also checks the controller rules and counts each violation in
   `violations`: SSEL/USEL break-before-make, PRG vs. IOGND/RDEN, WL/CS
   one-hot, PEN/PCLK with WL=0, PDIS while PEN=0, and X on any input. Every
-  test fails if the count of either bank is not 0.
+  test fails if the count is not 0.
 * `i2c_master.py`: bit-banged open-drain I2C master that honours and counts
   clock stretching.
 * `test.py`: the tests. They cover:
@@ -23,8 +23,9 @@ cocotb 2.x with Icarus Verilog.
     ERASE_ROW, ERASE_SECTOR and ERASE_CHIP;
   * pump clock divider, VEE regulation, pump timeout, busy/ABORT;
   * MANUAL and MANUAL_HOLD (all MAN_CTL / MAN_SRC fields), and the DAC;
-  * BANK: data separation between the banks, the idle drive of the
-    unselected bank on every clock, BANK writes ignored while busy;
+  * BANK: data separation between the banks, PRG/ATEST never on the
+    unselected bank's IO groups, BANK writes ignored while busy, erase of a
+    shared row;
   * a run at a 10 MHz clock.
 
 The register and command reference is `../docs/registers.md`.

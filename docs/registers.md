@@ -18,11 +18,13 @@ Conventions:
 * `T(x)` is the pulse-time encoding:
   `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks, i.e. 1..64 ticks of 1, 16,
   256 or 4096 clocks.
-* Two banks (two `fgflash_core` macros) of 256 bytes. BANK picks the macro
-  that all commands, the MEM window and RAW act on; the other one sits in
-  the idle drive and keeps its data.
+* Two banks of 256 bytes in one `fgflash_core` macro: bank 0 is IO groups
+  0-7, bank 1 is IO groups 8-15, and both share the 16 rows. BANK picks the
+  IO groups that PROGRAM (PRG), READ (DOUT), the MEM window, RAW and ATEST
+  act on. Erase acts on whole rows, so ERASE_* clears both banks.
 * Byte address `A[7:0]` inside the bank: row = `A[7:4]` (16 rows), column in
-  group = `A[3:0]`. One row is one 16-byte page. A sector is 4 rows (`A[7:6]`).
+  group = `A[3:0]`. One row is one 16-byte page per bank. A sector is 4 rows
+  (`A[7:6]`).
 
 ## Pins
 
@@ -101,7 +103,7 @@ value until the next write or `rst_n`, which resets it to the Reset column.
 | 0x10 | MISC | W | 0x00 | [3:0] ATEST select, [5:4] pump clock divider |
 | 0x11 | MAN_CTL | W | 0x01 | [0] IOGND, [1] RDEN, [2] PEN, [3] WL on, [4] CS on, [6:5] CG mode |
 | 0x12 | MAN_SRC | W | 0x44 | [1:0] SSEL source, [2] SSEL on, [5:4] USEL source, [6] USEL on |
-| 0x13 | BANK | RW | 0x00 | [0] selected bank (macro `u_core0` / `u_core1`); [7:1] read 0 |
+| 0x13 | BANK | RW | 0x00 | [0] selected bank (IO groups 0-7 / 8-15); [7:1] read 0 |
 
 Notes:
 * **STATUS.busy**, which is also the INT pin, is 1 from the clock after a
@@ -117,16 +119,15 @@ Notes:
   err reports a failure in any byte of the burst.
 * **ADDR** and **DATA** writes are ignored while busy, except in MANUAL_HOLD,
   where they are accepted and take effect at once.
-* **BANK** writes are ignored while busy (MANUAL_HOLD included) and within 3
-  clocks of the end of a command, while SSEL/USEL return to GND. At the
-  switch both macros see the idle drive, so it causes no glitch. The
-  unselected macro gets WL, CGS, CS, PRG, RDEN, PEN, PCLK and ATEST = 0,
-  IOGND = 1 and SSEL = USEL = GND; DACD, IREF and CLMP go to both (VDAC
-  stays settled in either bank). ua[0]/ua[1] connect to both macros.
+* **BANK** writes are ignored while busy (MANUAL_HOLD included). The
+  unselected bank's IO groups get PRG = 0 and ATEST = 0; WL, CGS, CS, RDEN
+  and IOGND are shared, so a READ senses both banks and RAW/MEM return the
+  selected one.
 * VDAC = 5 V x code / 256: 0x66 is 2.0 V, 0x80 is 2.5 V, 0x73 is 2.25 V.
   The pump regulates VEE to 4 x VDAC (the macro compares VEE/4 with VDAC).
-* **MISC[3:0] ATEST**: code `n` in 1..9 drives ATEST[n-1], i.e. IO0..IO7
-  for 1..8 and VDAC for 9; 0 and 10..15 select nothing.
+* **MISC[3:0] ATEST**: code `n` in 1..8 connects IO line n-1 of the
+  selected bank (IO `8 x BANK + n - 1`) to ua[1], 9 connects VDAC; 0 and
+  10..15 select nothing.
 * **MISC[5:4]** divider `d`: PCLK = clk / 2^(d+1): 25 (default), 12.5, 6.25
   or 3.125 MHz at 50 MHz.
 
@@ -139,9 +140,9 @@ ignored. Undefined codes are ignored and do not change err.
 |------|------|---------|
 | 0x01 | READ | sense the byte at ADDR with CG = VREAD, result in DATA |
 | 0x02 | PROGRAM | program the 0-bits of DATA into ADDR, verify at VVFY |
-| 0x03 | ERASE_ROW | NPULSE erase pulses on the row of ADDR (16 bytes) |
-| 0x04 | ERASE_SECTOR | NPULSE erase pulses on the 4-row sector of ADDR (64 bytes) |
-| 0x05 | ERASE_CHIP | NPULSE erase pulses on all 16 rows of the selected bank |
+| 0x03 | ERASE_ROW | NPULSE erase pulses on the row of ADDR (16 bytes in each bank) |
+| 0x04 | ERASE_SECTOR | NPULSE erase pulses on the 4-row sector of ADDR (64 bytes in each bank) |
+| 0x05 | ERASE_CHIP | NPULSE erase pulses on all 16 rows (both banks) |
 | 0x10 | MANUAL | apply the manual pin values, then one `T(TPULSE)` pulse |
 | 0x11 | MANUAL_HOLD | apply the manual pin values until ABORT |
 | 0x12 | ABORT | stop everything and return to idle (accepted at any time) |
@@ -226,7 +227,7 @@ In both modes the macro pins are set from MAN_CTL, MAN_SRC, ADDR and DATA:
 | DACD | VREAD |
 | IOGND | MAN_CTL[0] |
 | RDEN | MAN_CTL[1] |
-| PRG | ~DATA during the pulse / hold, only if MAN_CTL[0] = 0 and MAN_CTL[1] = 0 |
+| PRG | ~DATA on the IO groups of the selected bank during the pulse / hold, only if MAN_CTL[0] = 0 and MAN_CTL[1] = 0 |
 | PEN | MAN_CTL[2] during the pulse / hold, only if MAN_CTL[3] = 0 (WL off) |
 | PDIS | NOT PEN |
 | PCLK | runs while PEN = 1, divided by MISC[5:4], stopped while VCMP = 1 |
@@ -335,7 +336,6 @@ GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
 | `fgflash_regs`: write decode, read mux, configuration registers (`fgflash_lreg`) | 78 latches | 4,882 |
 | sum of the blocks | | 22,753 |
 | **flattened `fgflash_ctrl`** | 98 FF + 78 latches | **22,237** |
-| `fgflash_bank` (row / column / CG decode, idle gating), one per macro | | 2 x 2,276 |
 
 The first version was 44.2k um^2.
 

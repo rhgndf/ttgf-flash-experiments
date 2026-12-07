@@ -8,21 +8,17 @@ tunnelling. A digital controller exposes the array over I2C (7-bit address
 doubles as a flash-physics experiment platform.
 
 Tile: analog 2x2 (693.28 x 325.36 um), `uses_vapwr: true`, 2 analog pins.
-Two instances of the analog hard macro `fgflash_core` (320.32 x 203.84 um,
-256 bytes each) sit side by side along the bottom edge: `u_core0` at x 4.48,
-its UA0/UA1 pins right above ua[0]/ua[1], and `u_core1` mirrored (FN) at
-x 369.04, flush with the right edge of the core. The BANK register selects
-the macro the controller drives; ua[0] and ua[1] are shared. The synthesized
-controller (about 22k um^2 after synthesis) sends one encoded bus (ADDR,
-WL / CS on, CG mode, source selects, ATEST select) to both banks; a small
-decoder per bank (`fgflash_bank`, about 2.3k um^2) expands it into that
-macro's 94 one-hot pins, or into the idle drive when the bank is not
-selected, so only ~46 nets cross the tile. The logic uses the rows above the
-macros and in the gap between them. The
-design first targeted a 1x2 tile, but only ~37k um^2 of rows remain there
-above one macro, too little to place and route the controller; the 2x2 tile
-it needs has room for the second macro, which doubles the capacity to 512
-bytes.
+One analog hard macro `fgflash_core` (554.40 x 203.84 um, 512 bytes) sits
+in the bottom-left corner as `u_core` at (4.48, 5.04), its UA0/UA1 pins right
+above ua[0]/ua[1]. Its 16 IO groups form two banks of 8 (one byte each) that
+share the 16 rows; the BANK register picks the IO groups that PRG, ATEST and
+DOUT act on. The synthesized controller (about 22k um^2 after synthesis) uses
+the rows above the macro and the ~130 um wide region to its right. The design
+first targeted a 1x2 tile, but only ~37k um^2 of rows remain there above a
+256-byte macro, too little to place and route the controller. Two separate
+256-byte macros side by side in the 2x2 tile were tried next; with Metal2-4
+only, the strip between and above them could not route the ~190 macro pins,
+so the second bank became 8 more IO groups of the same macro.
 
 The controller (registers, commands, timing) is specified in
 [`registers.md`](registers.md); this file covers the cell, the macro and the
@@ -68,10 +64,12 @@ whose 1 um minimum width would double the tunnel area); erase relies on holes fr
 band-to-band generation at the N+ edges to invert the surface, and on the N+
 overlap regions. Rows 0-7 are variant n, rows 8-15 variant p.
 
-Array (per macro): 16 rows x 128 columns = 2048 bits = 256 bytes, with a VSS
-strap every 16 columns; two macros make 4096 bits = 512 bytes. Byte address `A[7:0]`: `row = A[7:4]`, `column-in-group = A[3:0]`;
-bit `i` of a byte lives in IO group `i` (columns `16i .. 16i+15`). One row = 16
-bytes = one *page*; a *sector* is 4 rows (sectors 0-1 variant n, 2-3 variant p).
+Array: 16 rows x 256 columns = 4096 bits = 512 bytes, with a VSS strap every
+16 columns. Byte address `A[7:0]` in bank `b`: `row = A[7:4]`,
+`column-in-group = A[3:0]`; bit `i` of the byte lives in IO group `8b + i`
+(columns `16(8b+i) .. 16(8b+i)+15`). One row = 16 bytes per bank = one
+*page*; a *sector* is 4 rows (sectors 0-1 variant n, 2-3 variant p). Rows are
+shared by the banks, so an erase clears the row(s) in both.
 
 ## Operations (bias table)
 
@@ -92,8 +90,8 @@ Inputs:
 |-----|-------|----------|
 | `WL` | 16 | word line (select gate) per row |
 | `CGS` | 16 | row `r` CG = VCG_SEL if `CGS[r]`, else VCG_UNSEL |
-| `CS` | 16 | column select inside each IO group (one-hot); unselected bit lines float |
-| `PRG` | 8 | connect IO line `i` to VAPWR through a PMOS (program drain) |
+| `CS` | 16 | column select inside each IO group (one-hot, the same in all groups); unselected bit lines float |
+| `PRG` | 16 | connect IO line `i` to VAPWR through a PMOS (program drain) |
 | `IOGND` | 1 | pull all IO lines to GND |
 | `RDEN` | 1 | enable the sense amps (bias, clamp and load) |
 | `IREF` | 4 | sense reference current: (1 + IREF) x ~1.4 uA |
@@ -104,13 +102,13 @@ Inputs:
 | `PEN` | 1 | pump enable: pump input switch on, comparator on |
 | `PCLK` | 1 | pump clock (gated by the controller for regulation) |
 | `PDIS` | 1 | reserved, not connected inside the macro (VEE discharges through the divider) |
-| `ATEST` | 9 | connect to the analog test bus (= ua[1]): `[7:0]` IO line i, `[8]` VDAC |
+| `ATEST` | 17 | connect to the analog test bus (= ua[1]): `[15:0]` IO line i, `[16]` VDAC |
 
 Outputs:
 
 | Pin | Width | Function |
 |-----|-------|----------|
-| `DOUT` | 8 | sense amp outputs, 1 = cell current > IREF (erased) |
+| `DOUT` | 16 | sense amp outputs, 1 = cell current > IREF (erased) |
 | `VCMP` | 1 | comparator, asynchronous: 1 = VEE/4 > VDAC (only while PEN = 1) |
 
 Analog: `UA0` (ua[0], external CG force), `UA1` (ua[1], analog test bus).
@@ -136,7 +134,9 @@ longer). Level shifters take 3.3 V logic to 0/VAPWR.
   mux (unselected bit lines float), program PMOS to
   VAPWR, IO-ground NMOS, test-bus switch, and the sense amp: clamp NMOS
   (gate VCLAMP) from the IO line to the sense node, PMOS load mirrored from
-  VBP, RDEN pull-up, inverter to `DOUT`.
+  VBP, RDEN pull-up, inverter to `DOUT`. Groups 0-7 also level-shift two
+  `CS` bits each onto the 5 V CS/CSB lines that run across all 16 groups;
+  groups 8-15 only tap them.
 * **Sense bias**: unit current from VDPWR through Rb = 400 kOhm into an NMOS
   diode, mirrored into legs x1 (RDEN) and x1/x2/x4/x8 (IREF) that sum into the
   PMOS diode VBP (the load gate). Clamp divider VDPWR–VCLAMP–VA–VB–VC (18 x
@@ -160,17 +160,17 @@ longer). Level shifters take 3.3 V logic to 0/VAPWR.
 
 ```
  y 203.8 ┌───────────────────────────────────────────────────────────────┐
-         │ top edge: 94 logic pins (Metal2)                              │
-         │R ┌──────────── 8 column groups ───────────────┐ VEE  │ bias  │
+         │ top edge: 118 logic pins (Metal2)                             │
+         │R ┌──────────── 16 column groups ──────────────┐ VEE  │ bias  │
  y 153.9 │o │                                            │ bus  │ cmp   │
          │w ├────────────────────────────────────────────┤ WL   │ pump  │
-         │  │   flash array 16 x 128 (fg_array)          │ feed │ drv   │
+         │  │   flash array 16 x 256 (fg_array)          │ feed │ drv   │
          │d │                                            │ trks │ 6 MOM │
          │r │                                            │      │ caps +│
   y 33.0 │v └────────────────────────────────────────────┘      │ diodes│
          │ VCG sel │ VEE/4 divider (Metal3 power straps)  │ DAC (LS, 2 x RC) │
   y 0    └───────────────────────────────────────────────────────────────┘
-                                                      UA1 (x 261)   UA0 (x 305)
+                     UA1 (x 261)   UA0 (x 305)         x 491 / 500     x 554.4
 ```
 
 Power: horizontal Metal3 straps for VGND, VDPWR and VAPWR over the top rows of
@@ -182,19 +182,20 @@ GDS and the reference netlist and runs DRC and LVS.
 Tile floorplan (die coordinates, um):
 
 ```
- y 325.4 ┌──────────────────────────────── digital pins (top edge) ──────────────────────┐
-         │ std-cell rows: controller (I2C, registers, sequencer), one decoder per bank   │
- y 213.9 │  ┌──────────────────────────┐            ┌──────────────────────────┐         │
-         │  │ u_core0 (bank 0)         │  std-cell  │ u_core1 (bank 1)         │         │
-         │  │ fgflash_core, N          │    rows    │ fgflash_core, mirrored   │         │
-   y 5.0 │  └──────────────────────────┘            └──────────────────────────┘         │
-   y 0   └──────────────── ua[1] (x 266) ─ ua[0] (x 309) ───────────────────────────────┘
-            x 4.5                  x 324.8       x 369.0                  x 689.4
+ y 325.4 ┌──────────────────────────── digital pins (top edge) ───────────────────────┐
+         │ std-cell rows: controller (I2C, registers, sequencer, macro drive)          │
+ y 213.9 │  ┌───────────────────────────────────────────────────────┐                  │
+         │  │ u_core: fgflash_core, N                               │  std-cell rows   │
+         │  │ 16 IO groups (bank 0: IO 0-7, bank 1: IO 8-15)        │                  │
+   y 5.0 │  └───────────────────────────────────────────────────────┘                  │
+   y 0   └──────────────── ua[1] (x 266) ─ ua[0] (x 309) ─────────────────────────────┘
+            x 4.5                                                  x 558.9          x 689.4
 ```
 
 The tile's PDN is vertical Metal4: VDPWR/VGND pairs every 40 um and VAPWR
-every 80 um across the whole core, crossing both macros. A horizontal Metal3
-VAPWR strap in the top row ties the VAPWR stripes of the two macros together.
+every 80 um across the whole core, crossing the macro. A horizontal Metal3
+VAPWR strap in the top row ties the VAPWR stripes right of the macro to the
+ones that land on it.
 
 ## Experiment notes (from the literature survey)
 

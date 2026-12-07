@@ -3,7 +3,7 @@ project:
   title:        "Floating-gate flash memory"      # Project title
   author:       "rhgndf"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "512-byte single-poly floating-gate flash (two 256-byte banks; CHE program, FN erase with on-chip pumps) behind an I2C controller with every parameter exposed"      # One line description of what your project does
+  description:  "512-byte single-poly floating-gate flash (one analog macro, two 256-byte banks; CHE program, FN erase with an on-chip pump) behind an I2C controller with every parameter exposed"      # One line description of what your project does
   language:     "Mixed"   # Verilog controller + custom analog macro (fgflash_core)
   clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 

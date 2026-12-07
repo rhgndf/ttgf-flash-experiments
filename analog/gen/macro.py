@@ -3,9 +3,9 @@
 Floorplan (macro coordinates, um; W x H = 554.40 x 203.84):
 
     top edge   118 logic pins (Metal2, x = 0.28 + 0.56 k)
-    y 153.86   column periphery: 16 x colgrp (one per IO group; groups k and
-               k+8 both level-shift CS[2k], CS[2k+1] onto the shared CS
-               lines), feed-through buses RDEN/VCLAMP/VBP/IOGND/ATB leave on
+    y 153.86   column periphery: 16 x colgrp (one per IO group; group k < 8
+               level-shifts CS[2k], CS[2k+1] onto the CS lines shared by all
+               groups), feed-through buses RDEN/VCLAMP/VBP/IOGND/ATB leave on
                the right
     y 33.00    flash array 16 x 256 (fg_array), VSS bar below it
     y 1.68     bottom band: VCG source select, VEE/4 divider, DAC (level
@@ -188,22 +188,30 @@ class Macro:
         c = self.c
         p = self.p
         self.cg_ports = {}
+        plain = None               # groups 8.. tap the CS lines driven by 0..7
         for k in range(NG):
-            cs0 = 2 * (k % 8)                  # CS level shifters of this group
-            cell, sp = colgrp(self.ly, k % 8, name=f"colgrp{k}")
+            if k < 8:
+                cell, sp = colgrp(self.ly, k, name=f"colgrp{k}")
+            elif plain is None:
+                cell, sp = plain = colgrp(self.ly, None)
+            else:
+                cell, sp = plain
             # net names inside the group: its 16 column switches are alike, so
             # without them LVS pairs the cs/csb/BL pins differently per group
-            label_stack(cell)
+            if k <= 8:
+                label_stack(cell)
             x = AX0 + k * GROUP_W
             self.put(cell, x, YC0)
             netmap = dict(VSS="VGND", ATB="UA1", PRG=f"PRG[{k}]", AT=f"ATEST[{k}]",
-                          CSI0=f"CS[{cs0}]", CSI1=f"CS[{cs0 + 1}]", DOUT=f"DOUT[{k}]",
+                          CSI0=f"CS[{2 * k}]", CSI1=f"CS[{2 * k + 1}]", DOUT=f"DOUT[{k}]",
                           **{f"BL{i}": f"BL{16 * k + i}" for i in range(16)},
                           **{f"CS{i}": f"cs{i}" for i in range(16)},
                           **{f"CSB{i}": f"csb{i}" for i in range(16)})
             self.instance(f"Xcg{k}", sp, netmap)
             # top ports: M2 riser + landing pad (the groups are off the 0.28 grid)
             for net in ("PRG", "AT", "CSI0", "CSI1", "DOUT"):
+                if net not in cell.info["ports"]:
+                    continue
                 _, b = cell.info["ports"][net][0]
                 xc = x + (b[0] + b[2]) / 2
                 yt = YC0 + b[3]

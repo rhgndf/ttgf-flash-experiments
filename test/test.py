@@ -391,7 +391,7 @@ async def test_banks(dut):
     await env.wait_idle()
     assert (await env.status()) & ST_ERR == 0
     assert await env.mem_read(0x40, 4) == [0xFF] * 4
-    w.kill()
+    w.cancel()
     assert not bad, f"bank 1 operations drove bank 0 IO groups: {bad[:3]}"
 
     await env.wr(BANK, 0x00)

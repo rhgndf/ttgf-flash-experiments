@@ -65,8 +65,9 @@ def colgrp(ly, k, name=None):
     T0 column mux (TG per column, gates CS/CSB), routing channel with the
     global CS (M3) / CSB (M1) lines, T2 sense amp (VDPWR), T3 program PMOS /
     IO ground / ATEST switch, T4 level shifters (PRG, ATEST, CS[2k], CS[2k+1]).
+    k = None: no CS level shifters (the group only taps the global CS lines).
     """
-    name = name or f"colgrp{k}"
+    name = name or (f"colgrp{k}" if k is not None else "colgrp_tap")
     t0 = []
     for q in range(8):
         a, b = 2 * q, 2 * q + 1
@@ -82,13 +83,14 @@ def colgrp(ly, k, name=None):
           Dev("atn", "n", 1.9, L5, ["IO", "ATB", "IO"], ["AO", "AO"]),
           Dev("prg", "p", 1.9, L5, ["VAPWR", "IO", "VAPWR"], ["POB", "POB"]),
           Dev("atp", "p", 1.9, L5, ["IO", "ATB", "IO"], ["AOB", "AOB"])]
-    ca, cb = 2 * k, 2 * k + 1
-    t4 = (ls_devs("lp", "PRG", "PO", "POB") + ls_devs("la", "AT", "AO", "AOB")
-          + ls_devs("lc0", "CSI0", "C0", "C0B") + ls_devs("lc1", "CSI1", "C1", "C1B")
-          + [Dev("bn", "n", 1.0, L5, [f"CS{ca}", "VSS", f"CSB{ca}"], ["C0B", "C0"]),
-             Dev("bm", "n", 1.0, L5, [f"CS{cb}", "VSS", f"CSB{cb}"], ["C1B", "C1"]),
-             Dev("bp", "p", 1.9, L5, [f"CS{ca}", "VAPWR", f"CSB{ca}"], ["C0B", "C0"]),
-             Dev("bq", "p", 1.9, L5, [f"CS{cb}", "VAPWR", f"CSB{cb}"], ["C1B", "C1"])])
+    t4 = ls_devs("lp", "PRG", "PO", "POB") + ls_devs("la", "AT", "AO", "AOB")
+    if k is not None:
+        ca, cb = 2 * k, 2 * k + 1
+        t4 += (ls_devs("lc0", "CSI0", "C0", "C0B") + ls_devs("lc1", "CSI1", "C1", "C1B")
+               + [Dev("bn", "n", 1.0, L5, [f"CS{ca}", "VSS", f"CSB{ca}"], ["C0B", "C0"]),
+                  Dev("bm", "n", 1.0, L5, [f"CS{cb}", "VSS", f"CSB{cb}"], ["C1B", "C1"]),
+                  Dev("bp", "p", 1.9, L5, [f"CS{ca}", "VAPWR", f"CSB{ca}"], ["C0B", "C0"]),
+                  Dev("bq", "p", 1.9, L5, [f"CS{cb}", "VAPWR", f"CSB{cb}"], ["C1B", "C1"])])
     tiers = [dict(devs=t0),
              dict(devs=t2, vdd="VDPWR", mirror=True, gap=CH_GAP),
              dict(devs=t3),
@@ -105,7 +107,8 @@ def colgrp(ly, k, name=None):
     ports = {f"BL{i}": ("M2", "b", x) for i, x in enumerate(bl_x(None))}
     for net, x in (("PRG", 3.86), ("AT", 9.46), ("CSI0", 15.06), ("CSI1", 20.66),
                    ("DOUT", 26.26)):
-        ports[net] = ("M2", "t", x)
+        if k is not None or not net.startswith("CSI"):
+            ports[net] = ("M2", "t", x)
     # PMOS mux gates are reachable only from straight above: route them first
     order = [f"CSB{i}" for i in range(16)] + [f"CS{i}" for i in range(16)] + ["IO"]
     return build(ly, name, tiers, ports, width=W, lines=lines, route_order=order,
@@ -257,7 +260,8 @@ if __name__ == "__main__":
     which = sys.argv[2:] or ["ls2", "lsw"]
     for nm in which:
         ly = new_layout()
-        c, sp = (colgrp(ly, int(nm[6:])) if nm.startswith("colgrp") else globals()[nm](ly))
+        c, sp = (colgrp(ly, None if nm == "colgrp_tap" else int(nm[6:]))
+                 if nm.startswith("colgrp") else globals()[nm](ly))
         label(c)
         g = os.path.join(out, nm + ".gds")
         write(ly, g)
