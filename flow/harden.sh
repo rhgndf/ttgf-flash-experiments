@@ -173,8 +173,15 @@ cfg["VERILOG_FILES"] = sources
 cfg["MACROS"] = {name: {"gds": [gds], "lef": [lef], "vh": [vh],
                         "instances": {inst: {"location": [x, y], "orientation": "N"}}}}
 cfg["PDN_MACRO_CONNECTIONS"] = [f"{inst} {p} VGND {p} VGND" for p in ("VDPWR", "VAPWR")]
-# no signal routing on Metal4 over the analog macro (the PDN stripes still cross it)
-cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, round(x + mw, 3), round(y + mh, 3)]]
+# no signal routing over the analog macro: Metal4 anywhere over it (the PDN
+# stripes still cross it), Metal2/Metal3 except near its edge pins (UA0/UA1 at
+# the bottom, the logic pins at the top). The macro LEF leaves Metal3 open
+# around its power straps (for the PDN vias); without these obstructions a
+# congested global route detours through those openings. They are added after
+# the PDN and removed after detailed routing.
+x1, y1 = round(x + mw, 3), round(y + mh, 3)
+cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, x1, y1]] + [
+    [m, x, round(y + 2.0, 3), x1, round(y1 - 1.5, 3)] for m in ("Metal2", "Metal3")]
 # Rows left/right of the macro: a sliver narrower than 20 um holds no stripe
 # pair, so pdngen would add short "channel repair" stripes there, which end up
 # as power pins that do not span the tile height (precheck failure). Widen the
