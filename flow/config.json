@@ -14,6 +14,8 @@
   "//": "the logic is spread around a 554 um wide macro: repair slew and setup again on global-route parasitics",
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "RUN_POST_GRT_RESIZER_TIMING": true,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
+  "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 50,
   "//": "the resizer must not buffer the analog nets (and cannot: they end on two analog pins)",
   "RSZ_DONT_TOUCH_RX": "^ua\\[",
 
