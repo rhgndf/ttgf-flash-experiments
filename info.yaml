@@ -12,7 +12,7 @@ project:
 
   # How many analog pins does your project use?
   analog_pins: 2        # Valid values: 0 to 6
-  uses_vapwr: true      # VAPWR (5.0 V on GF180) in addition to VDPWR (3.3 V)
+  uses_vapwr: true      # VAPWR analog supply in addition to VDPWR
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
   top_module:  "tt_um_rhgndf_fgflash"

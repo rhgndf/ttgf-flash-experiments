@@ -4,7 +4,16 @@ Builds `gds/tt_um_rhgndf_fgflash.gds`, `lef/tt_um_rhgndf_fgflash.lef` and
 `verilog/gl/tt_um_rhgndf_fgflash.v` for the Tiny Tapeout GF180 shuttle: the
 analog hard macro `fgflash_core` plus the synthesized controller, in the
 **analog 1x2 tile with VAPWR** (`tt_analog_1x2_pgvaa.def`, 328.72 x 325.36 um,
-VDPWR = 3.3 V, VAPWR = 5.0 V, VGND, analog pins ua[0], ua[1]).
+supplies VDPWR (std cells), VAPWR (macro only), VGND; analog pins ua[0], ua[1]).
+Note: `docs/architecture.md` assumes VAPWR = 5.0 V; TT's product facts
+(tt-support-tools `docs/product/facts.yaml`) list VAPWR as "3.3 V, adjustable
+up to VIO", so confirm the GF180 VAPWR level with TT.
+
+Status with the stub RTL and stub macro (run `t1`): TT precheck 13/13 pass,
+`analog/drc.py` 0 violations, route/Magic DRC 0, antenna 0, LVS
+(`lvs_check.py`) match, setup/hold met at all 9 corners (20 ns clock).
+Std-cell rows (above the macro) hold ~49,700 um^2; the stub logic (112 flops)
+uses 16,500 um^2 of it (33%).
 
 ```
 flow/harden.sh                    # stub RTL + stub macro (default)
@@ -14,6 +23,11 @@ flow/harden.sh --precheck --drc   # + TT precheck and KLayout DRC on the result
 flow/precheck.sh                  # TT precheck of the committed gds/ lef/ verilog/gl/
 flow/harden.sh --tag t1 --resume -- --from Checker.LVS   # continue an existing run
 ```
+
+For `--rtl src`, `src/project.v` must define `tt_um_rhgndf_fgflash` with the
+ports of `flow/stub/tt_um_rhgndf_fgflash.v` (power ports under
+`ifdef USE_POWER_PINS`) and instantiate `fgflash_core u_core`, and every RTL
+file (e.g. `fgflash_ctrl.v`) must be listed under `source_files` in `info.yaml`.
 
 Environment: `PYTHON` = a Python with librelane 3.0.14, klayout, gdstk,
 pyyaml (and yowasp-yosys for the precheck); `PDK_ROOT` (default from
