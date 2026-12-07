@@ -14,7 +14,12 @@
 #   --no-copy          do not copy the results to gds/ lef/ verilog/gl/
 #   --precheck         run flow/precheck.sh after copying
 #   --drc              run analog/drc.py on the final GDS
-#   -- ARGS            extra arguments for librelane (e.g. -- --from OpenROAD.GeneratePDN)
+#   --lvs auto|netgen|fallback
+#                      LVS engine (default auto: LibreLane's Netgen.LVS if `netgen`
+#                        is Open Circuit Design's netgen, else flow/lvs_check.py)
+#   --resume           keep an existing flow/runs/NAME (no --overwrite), e.g.
+#                        flow/harden.sh --tag t1 --resume -- --from Checker.LVS
+#   -- ARGS            extra arguments for librelane (e.g. -- --to OpenROAD.GeneratePDN)
 #
 # environment: PDK_ROOT (default from analog/env.sh), PYTHON (default python3,
 # must have librelane 3.0.x + klayout), MACRO_X / MACRO_Y (macro origin, um).
@@ -32,6 +37,8 @@ TAG=${TAG:-latest}
 COPY=1
 PRECHECK=0
 DRC=0
+LVS=${LVS:-auto}
+OVERWRITE=(--overwrite)
 EXTRA=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -41,6 +48,8 @@ while [ $# -gt 0 ]; do
     --no-copy) COPY=0; shift ;;
     --precheck) PRECHECK=1; shift ;;
     --drc) DRC=1; shift ;;
+    --lvs) LVS=$2; shift 2 ;;
+    --resume) OVERWRITE=(); shift ;;
     --) shift; EXTRA=("$@"); break ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -50,11 +59,14 @@ done
 source "$REPO/analog/env.sh"
 PYTHON=${PYTHON:-python3}
 
-# ---- tool-version workaround: embedded Pythons --------------------------------
+# ---- tool-version workarounds: embedded Pythons --------------------------------
 # LibreLane runs its pyosys/odbpy scripts inside `yosys -y` / `openroad -python`,
-# i.e. in the tools' own embedded Python, which must provide click, rich and
-# yaml. Tool builds without them (e.g. nixpkgs yosys/openroad) get the
-# pure-Python copies from $PYTHON's site-packages through PYTHONPATH.
+# i.e. in the tools' own embedded Python.
+# 1. It must provide click, rich and yaml. Tool builds without them (e.g.
+#    nixpkgs yosys/openroad) get the pure-Python copies from $PYTHON's
+#    site-packages through PYTHONPATH.
+# 2. Newer OpenROAD (seen with 26Q3) no longer writes the `-metrics` file in
+#    -python mode, which LibreLane needs; flow/toolpy/sitecustomize.py flushes it.
 mkdir -p "$FLOW/runs"
 probe=$FLOW/runs/.toolpy_probe.py
 printf 'import click, rich, yaml\n' > "$probe"
@@ -67,8 +79,34 @@ if ! yosys -q -y "$probe" >/dev/null 2>&1; then
   done
   export PYTHONPATH=$TOOLPY${PYTHONPATH:+:$PYTHONPATH}
   yosys -q -y "$probe" >/dev/null 2>&1 || { echo "yosys' Python still lacks click/rich/yaml" >&2; exit 1; }
-  echo "tool Pythons: using click/rich/yaml from $SITE (via $TOOLPY)"
+  echo "workaround: tool Pythons use click/rich/yaml from $SITE"
 fi
+printf 'import utl\nutl.metric_integer("probe", 1)\n' > "$probe"
+rm -f "$probe.json"
+openroad -exit -no_splash -metrics "$probe.json" -python "$probe" >/dev/null 2>&1 || true
+if [ ! -f "$probe.json" ]; then
+  export PYTHONPATH=$FLOW/toolpy${PYTHONPATH:+:$PYTHONPATH}
+  echo "workaround: openroad -python does not write -metrics; using flow/toolpy/sitecustomize.py"
+fi
+
+# ---- tool-version workaround: netgen ----------------------------------------------
+# LibreLane runs `netgen` for LVS. In nixpkgs that name is the NETGEN *mesh
+# generator*; then skip Netgen.LVS and compare Magic's extraction with the PnR
+# netlist with flow/lvs_check.py (cell-level, which is what netgen checks here).
+SKIP=()
+if [ "$LVS" = auto ]; then
+  if echo quit | timeout 60 netgen -batch 2>&1 | grep -q '^Netgen 1\.'; then
+    LVS=netgen
+  else
+    LVS=fallback
+    echo "workaround: 'netgen' on PATH is not Open Circuit Design's netgen; LVS with flow/lvs_check.py"
+  fi
+fi
+case $LVS in
+  netgen) ;;
+  fallback) SKIP=(--skip Netgen.LVS) ;;
+  *) echo "--lvs must be auto, netgen or fallback" >&2; exit 2 ;;
+esac
 
 # ---- macro -------------------------------------------------------------------
 MACRO_GDS=${MACRO_GDS:-$REPO/analog/build/$MACRO_NAME.gds}
@@ -150,12 +188,19 @@ cd "$FLOW"
 "$PYTHON" "$FLOW/librelane_run.py" \
   --manual-pdk --pdk-root "$PDK_ROOT" --pdk "$PDK" \
   --design-dir "$FLOW" \
-  --run-tag "$TAG" --overwrite --hide-progress-bar \
-  "${EXTRA[@]}" \
+  --run-tag "$TAG" "${OVERWRITE[@]}" --hide-progress-bar \
+  "${SKIP[@]}" "${EXTRA[@]}" \
   "$RUN_CONFIG"
 
 FINAL=$FLOW/runs/$TAG/final
 [ -f "$FINAL/gds/$TOP.gds" ] || { echo "no final GDS in $FINAL" >&2; exit 1; }
+
+if [ "$LVS" = fallback ]; then
+  "$PYTHON" "$FLOW/lvs_check.py" -t $TOP "$FINAL/spice/$TOP.spice" "$FINAL/pnl/$TOP.pnl.v" \
+    "$PDK_ROOT/$PDK/libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/gf180mcu_fd_sc_mcu7t5v0.spice" \
+    | tee "$FLOW/runs/$TAG/lvs_check.log"
+  [ "${PIPESTATUS[0]}" = 0 ] || { echo "LVS (flow/lvs_check.py) failed" >&2; exit 1; }
+fi
 
 # ---- results --------------------------------------------------------------------
 if [ $COPY = 1 ]; then

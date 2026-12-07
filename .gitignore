@@ -18,3 +18,6 @@ analog/build/
 *.lvsdb
 *.extracted.cir
 __pycache__/
+
+# hardening flow
+flow/tt-support-tools/
