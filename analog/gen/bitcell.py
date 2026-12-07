@@ -33,6 +33,8 @@ class P:
     h_cg: float = 2.40        # CG COMP height (coupling cap W)
     h_t: float = 0.45         # tunnel COMP height (tunnel cap W)
     island: float = 0.52      # P+ island between FG plates (holds a contact)
+    eg_sp: float = 1.20       # EG n-well (up to ~15 V) to NMOS active: wider than
+                              # the 3.3 V rule (0.43) against punch-through
 
     # derived ------------------------------------------------------------------
     def __post_init__(self):
@@ -40,7 +42,7 @@ class P:
         s.eg_c0 = 0.34                       # EG COMP bottom (half of 0.68 gap)
         s.eg_c1 = s.eg_c0 + s.h_t            # EG COMP top
         s.eg_nw1 = s.eg_c1 + R["nw_enc_pcomp_lv"]
-        s.act0 = s.eg_nw1 + R["nw_ncomp_lv"]  # NMOS active bottom
+        s.act0 = s.eg_nw1 + s.eg_sp         # NMOS active bottom
         s.act1 = s.act0 + s.w
         s.sel_pad0 = s.act1 + R["poly_endcap"]   # SEL contact pad
         s.sel_pad1 = s.sel_pad0 + R["co"] + 2 * R["co_enc_poly"]

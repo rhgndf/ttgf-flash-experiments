@@ -52,10 +52,24 @@ class Router:
         import math
         def rad(d):
             return max(0, math.ceil(d / pitch - 1e-9) - 1)
-        # claim radii per layer: wire-wire, via-wire, via-via
+        # via landing pads: 0.28 x 0.38 along the layer's preferred direction
+        # (V*.3d/4c: 0.01 side overlap needs 0.06 on the adjacent edges), square
+        # 0.38 on M1 (its 0.23 spacing allows it on a 0.56 track pitch)
+        self.pad = []
+        for l in self.layers:
+            ch, cv = self.cost[l]
+            if l == "M1" or ch == cv:
+                self.pad.append((VP / 2, VP / 2))
+            elif ch < cv:
+                self.pad.append((0.26, WW / 2))       # 0.52 x 0.28 >= min area
+            else:
+                self.pad.append((WW / 2, 0.26))
+        # claim radii per layer: wire-wire (square), via-wire and via-via (x, y)
         self.rww = [rad(WW + SP[l]) for l in self.layers]
-        self.rvw = [rad(VP / 2 + WW / 2 + SP[l]) for l in self.layers]
-        self.rvv = [rad(VP + SP[l]) for l in self.layers]
+        self.rvw = [(rad(hx + WW / 2 + SP[l]), rad(hy + WW / 2 + SP[l]))
+                    for l, (hx, hy) in zip(self.layers, self.pad)]
+        self.rvv = [(rad(2 * hx + SP[l]), rad(2 * hy + SP[l]))
+                    for l, (hx, hy) in zip(self.layers, self.pad)]
 
     # ---- geometry helpers --------------------------------------------------
     def xy(self, i, j):
@@ -80,9 +94,10 @@ class Router:
         li = self.layers.index(layer)
         x0, y0, x1, y1 = box
         sp = SP[layer]
-        for blk, half in ((self.wblk[li], WW / 2), (self.vblk[li], VP / 2)):
-            b = sp + half - 1e-6
-            for n in self._nodes_in(x0 - b, y0 - b, x1 + b, y1 + b):
+        hx, hy = self.pad[li]
+        for blk, bx, by in ((self.wblk[li], WW / 2, WW / 2), (self.vblk[li], hx, hy)):
+            bx, by = sp + bx - 1e-6, sp + by - 1e-6
+            for n in self._nodes_in(x0 - bx, y0 - by, x1 + bx, y1 + by):
                 blk.setdefault(n, set()).add(owner)
 
     def add_obstacles_from_cell(self, pins=None):
@@ -111,9 +126,11 @@ class Router:
                     self.add_obstacle(layer, box, owner)
 
     def _near(self, table, n, r, net):
-        """True if some node within Chebyshev radius r is owned by another net."""
-        for di in range(-r, r + 1):
-            for dj in range(-r, r + 1):
+        """True if some node within radius r (int, or (rx, ry)) is owned by
+        another net."""
+        rx, ry = (r, r) if isinstance(r, int) else r
+        for di in range(-rx, rx + 1):
+            for dj in range(-ry, ry + 1):
                 o = table.get((n[0] + di, n[1] + dj))
                 if o is not None and o != net:
                     return True
@@ -176,11 +193,13 @@ class Router:
             if not t:
                 raise RouteError(f"{net}: pin {pins[k]} has no free access point")
         srcmap = {n: None for n in nodes}
+        plist = list(pins)
         if not nodes:
+            plist.pop(0)
             for t in sorted(tlists.pop(0), key=len, reverse=True):
                 srcmap[_tnode(t)] = t          # plain-wire targets win (shorter tuple)
             nodes, vias = set(), set()
-        for t in tlists:
+        for t, pin in zip(tlists, plist):
             hit = [x for x in t if _tnode(x) in srcmap]
             if hit:
                 self._take(net, hit[0], nodes, vias)
@@ -190,7 +209,7 @@ class Router:
                 continue
             path = self._astar(net, srcmap, t, max_expand)
             if path is None:
-                raise RouteError(f"{net}: cannot reach pin")
+                raise RouteError(f"{net}: cannot reach pin {pin}")
             for st in path:
                 self._take(net, st, nodes, vias)
             srcmap = {n: None for n in nodes}
@@ -335,6 +354,9 @@ class Router:
                 allr = (reg + patch + pins).merged()
                 d = int(close / DBU)
                 closed = allr.sized(d).sized(-d)
+                # opening: drop thin bridges the closing made between pads
+                o = int(0.13 / DBU)
+                closed = closed.sized(-o).sized(o) | allr
                 new = (closed - pins) | reg
                 li = self.c.li(lname)
                 self.c.c.shapes(li).insert(new.merged())
@@ -356,8 +378,9 @@ class Router:
             x, y = self.xy(*n)
             lo, hi = self.layers[li], self.layers[li + 1]
             out.setdefault(VIA[(lo, hi)], []).append((x - 0.13, y - 0.13, x + 0.13, y + 0.13))
-            for lname in (lo, hi):
-                out.setdefault(lname, []).append((x - VP / 2, y - VP / 2, x + VP / 2, y + VP / 2))
+            for k in (li, li + 1):
+                hx, hy = self.pad[k]
+                out.setdefault(self.layers[k], []).append((x - hx, y - hy, x + hx, y + hy))
         return out
 
 
