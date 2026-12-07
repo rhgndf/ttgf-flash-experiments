@@ -57,7 +57,7 @@ module fgflash_regs (
   fgflash_lreg #(6, 6'h37) r_sense  (rst_n, we[5'h0E], wdata[5:0], sense);
   fgflash_lreg #(1, 1'b1)  r_mode0  (rst_n, we[5'h0F], wdata[0],   mode[0]);
   fgflash_lreg #(4, 4'h8)  r_mode1  (rst_n, we[5'h0F], wdata[7:4], mode[4:1]);
-  fgflash_lreg #(6, 6'h20) r_misc   (rst_n, we[5'h10], wdata[5:0], misc);
+  fgflash_lreg #(6, 6'h00) r_misc   (rst_n, we[5'h10], wdata[5:0], misc);
   fgflash_lreg #(7, 7'h01) r_mctl   (rst_n, we[5'h11], wdata[6:0], man_ctl);
   fgflash_lreg #(3, 3'h4)  r_msrc0  (rst_n, we[5'h12], wdata[2:0], man_src[2:0]);
   fgflash_lreg #(3, 3'h4)  r_msrc1  (rst_n, we[5'h12], wdata[6:4], man_src[6:4]);

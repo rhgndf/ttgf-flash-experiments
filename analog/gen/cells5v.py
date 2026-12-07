@@ -115,6 +115,80 @@ MTP2 CG OB VS VAPWR {m[1]} W=1.5u L=0.6u
 """
 
 
+TRK0, TRK_P = 0.50, 0.56          # M3 feed tracks over the row-driver column
+RD_TRACKS = [f"CGS{r}" for r in range(16)] + ["VS", "VU", "VDPWR", "VAPWR", "VSS"]
+RD_W = 12.04
+
+
+def trk_x(net):
+    return TRK0 + TRK_P * RD_TRACKS.index(net)
+
+
+def row_driver2(ly, row, name=None, cg_y=None):
+    """Row driver for the array's left edge (one row pitch high): same devices
+    as row_driver, plus 21 vertical M3 tracks running through the cell (CGS0-15,
+    VS, VU, VDPWR, VAPWR, VSS) that abut into a column. The cell taps CGS<row>,
+    VS, VU and VDPWR, ties its rails to the VAPWR/VSS tracks, and drives CG
+    on a right-edge M1 port at y = cg_y (the array's CG line)."""
+    from bitcell import P
+    p = P()
+    cg_y = cg_y if cg_y is not None else (p.cg_c0 + p.cg_c1) / 2
+    c = Cell(ly, name or f"rowdrv_r{row}")
+    W = RD_W
+    _frame(c, W)
+    mn2 = mos(c, 0.60, YN, WN, kind="n", gates="t", gyt=YG)
+    mpc = mos(c, 1.72, YP, 0.5, l=0.6, nf=2, kind="p", gates="t", gyt=4.78)
+    mn1 = mos(c, 3.96, YN, WN, kind="n", gates="t", gyt=YG)
+    tgn = mos(c, 5.92, YN, WN, nf=2, kind="n", gates="n")
+    tgp = mos(c, 5.92, YP, WN, l=0.6, nf=2, kind="p", gates="n")
+    for xg in tgn["g"]:
+        _shared_gate(c, xg, 0.6, YN + WN, YP)
+    c.rect("M1", 1.90 - 0.16, YN + 0.5, 1.90 + 0.16, YP + 0.3)
+    c.rect("M1", 4.14 - 0.16, YN + 0.5, 4.14 + 0.16, YP + 0.3)
+    xcg = tgn["sd"][1]
+    c.rect("M1", xcg - 0.16, YN + 0.5, xcg + 0.16, YP + 0.5)
+    c.rect("M1", 3.02 - 0.16, YP + 0.2, 3.02 + 0.16, RAIL_VAA[0] + 0.1)
+    c.rect("M1", 5.26 - 0.16, RAIL_VSS[1] - 0.1, 5.26 + 0.16, YN + 0.5)
+    tracks = {}
+    for net in RD_TRACKS:
+        x = trk_x(net)
+        tracks[net] = ("M3", (x - 0.14, 0, x + 0.14, H))
+        c.rect("M3", *tracks[net][1])
+    for net, yc in (("VAPWR", (RAIL_VAA[0] + H) / 2), ("VSS", 0.30)):   # rail -> track
+        x = trk_x(net)
+        c.rect_c("V1", x, yc, 0.26, 0.26)
+        c.rect_c("V2", x, yc, 0.26, 0.26)
+        c.rect_c("M2", x, yc, 0.38, 0.38)
+    cgport = ("M1", (W - 0.6, cg_y - 0.2, W, cg_y + 0.2))
+    c.rect("M1", *cgport[1])
+    pins = {
+        "O": [_sd(mn2, 1), _sd(mpc, 0), _pad(mpc["g"][1], mpc["gy"][1]), _pad(tgn["g"][0], YG)],
+        "OB": [_sd(mn1, 0), _sd(mpc, 2), _pad(mpc["g"][0], mpc["gy"][0]), _pad(tgn["g"][1], YG)],
+        "IN": [_sd(mn2, 0), _pad(mn1["g"][0], mn1["gy"][0]), tracks[f"CGS{row}"]],
+        "VS": [_sd(tgn, 0), _sd(tgp, 2), tracks["VS"]],
+        "VU": [_sd(tgn, 2), _sd(tgp, 0), tracks["VU"]],
+        "VDPWR": [_pad(mn2["g"][0], mn2["gy"][0]), tracks["VDPWR"]],
+        "CG": [_sd(tgn, 1), cgport],
+    }
+    allp = dict(pins)
+    for net, t in tracks.items():
+        if net not in ("VS", "VU", "VDPWR", f"CGS{row}"):
+            allp.setdefault(net, []).append(t)
+    rt = Router(c, (GX0, GY0, W - 0.2, H - 0.2), layers=("M1", "M2", "M3"),
+                cost={"M3": (16, 8)})
+    rt.add_obstacles_from_cell(allp)
+    rt.route_all(pins, ("VS", "VU", "CG", "O", "OB", "IN", "VDPWR"))
+    rt.commit()
+    c.info = dict(w=W, h=H, pins=pins, rt=rt, cg=cgport, tracks=tracks)
+    return c
+
+
+def row_driver2_netlist(row, name=None):
+    s = row_driver_netlist(name or f"rowdrv_r{row}")
+    return s.replace("CGS VDPWR VS VU CG VSS VAPWR", f"CGS{row} VDPWR VS VU CG VSS VAPWR").replace(
+        " CGS VSS", f" CGS{row} VSS").replace(" VDPWR CGS ", f" VDPWR CGS{row} ")
+
+
 def label_ports(c, ports, extra=()):
     for net, (layer, (x0, y0, x1, y1)) in ports.items():
         c.rect(layer + "_LBL", x0, y0, x1, y1)

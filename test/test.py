@@ -161,7 +161,7 @@ async def register_checks(env):
     assert await env.rd(0x08, 11) == [0] * 11
     await env.wr(MISC, 0x29)                  # ATEST = VDAC
     assert int(core.ATEST.value) == onehot(8, 9)
-    await env.wr(MISC, 0x20)
+    await env.wr(MISC, 0x00)
     assert int(core.ATEST.value) == 0
     # unimplemented addresses read 0 and ignore writes
     await env.wr(0x13, 0xAA, 0x55)
@@ -365,7 +365,7 @@ async def test_pump_regulation(dut):
     t0 = get_sim_time("ns")
     await RisingEdge(core.PCLK)
     period = round((get_sim_time("ns") - t0) / env.period_ns)
-    assert period == 8, f"PCLK period {period} clocks"   # MISC[5:4] = 2
+    assert period == 2, f"PCLK period {period} clocks"   # MISC[5:4] = 0
     # wait until the pump reached the target (VCMP seen), then observe
     while int(core.VCMP.value) == 0:
         await ClockCycles(dut.clk, 50)

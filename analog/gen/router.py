@@ -47,6 +47,7 @@ class Router:
         self.vblk = [dict() for _ in self.layers]
         self.owner = [dict() for _ in self.layers]   # routed wire nodes: node -> net
         self.vowner = [dict() for _ in self.layers]  # routed via nodes: node -> net
+        self.vl = [dict() for _ in self.layers]      # vias li -> li+1: node -> net
         self.routes = {}                              # net -> (nodes set, vias set)
         self.pins = {}                                # net -> pin boxes
         import math
@@ -171,9 +172,17 @@ class Router:
             li = self.layers.index(layer)
             lu = self.layers.index(up)
             for n in self._nodes_in(*box):
-                if self._free(li, n, net, via=True) and self._free(lu, n, net, via=True):
+                if (self._free(li, n, net, via=True) and self._free(lu, n, net, via=True)
+                        and self._vok(li, n)):
                     out.add((lu, n, "down", li))
         return out
+
+    def _vok(self, li, n):
+        """No via (any net) between li and li+1 at a neighbouring node: same-net
+        vias closer than the via spacing are not caught by the claim radii."""
+        t = self.vl[li]
+        return not any((n[0] + di, n[1] + dj) in t
+                       for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)
 
     def _up(self, layer):
         order = ["M1", "M2", "M3", "M4"]
@@ -199,7 +208,11 @@ class Router:
             for t in sorted(tlists.pop(0), key=len, reverse=True):
                 srcmap[_tnode(t)] = t          # plain-wire targets win (shorter tuple)
             nodes, vias = set(), set()
-        for t, pin in zip(tlists, plist):
+        for pin in plist:
+            # recomputed: vias this net placed since may have invalidated some
+            t = self._targets(net, pin)
+            if not t:
+                raise RouteError(f"{net}: pin {pin} has no free access point")
             hit = [x for x in t if _tnode(x) in srcmap]
             if hit:
                 self._take(net, hit[0], nodes, vias)
@@ -234,6 +247,7 @@ class Router:
 
     def _via(self, net, li, n, nodes, vias):
         vias.add((li, n))
+        self.vl[li][n] = net
         for l2 in (li, li + 1):
             nodes.add((l2, n))
             self.owner[l2][n] = net
@@ -290,7 +304,8 @@ class Router:
                     self._relax(g, prev, openq, cnt, cur, (li, m), g[cur] + cst, h)
             for l2 in (li - 1, li + 1):
                 if 0 <= l2 < len(self.layers):
-                    if self._free(li, n, net, via=True) and self._free(l2, n, net, via=True):
+                    if (self._free(li, n, net, via=True) and self._free(l2, n, net, via=True)
+                            and self._vok(min(li, l2), n)):
                         self._relax(g, prev, openq, cnt, cur, (l2, n), g[cur] + VIA_COST, h)
         return None
 
@@ -302,7 +317,7 @@ class Router:
             heapq.heappush(openq, (cost + h(nxt[1]), next(cnt), nxt))
 
     def reset(self):
-        for t in self.owner + self.vowner:
+        for t in self.owner + self.vowner + self.vl:
             t.clear()
         self.routes = {}
 

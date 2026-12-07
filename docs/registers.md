@@ -93,7 +93,7 @@ value until the next write or `rst_n`, which resets it to the Reset column.
 | 0x0D | TREAD | W | 0x48 | [7:4] settle `S`, [3:0] sense `N`, see [Timing](#timing-elements) |
 | 0x0E | SENSE | W | 0x37 | [3:0] IREF, [5:4] CLMP (driven directly onto the macro pins) |
 | 0x0F | MODE | W | 0x81 | [0] verify, [7:4] NPULSE: maximum pulses (0..15); [3:1] unused |
-| 0x10 | MISC | W | 0x20 | [3:0] ATEST select, [5:4] pump clock divider |
+| 0x10 | MISC | W | 0x00 | [3:0] ATEST select, [5:4] pump clock divider |
 | 0x11 | MAN_CTL | W | 0x01 | [0] IOGND, [1] RDEN, [2] PEN, [3] WL on, [4] CS on, [6:5] CG mode |
 | 0x12 | MAN_SRC | W | 0x44 | [1:0] SSEL source, [2] SSEL on, [5:4] USEL source, [6] USEL on |
 
@@ -115,7 +115,7 @@ Notes:
   The pump regulates VEE to 4 x VDAC (the macro compares VEE/4 with VDAC).
 * **MISC[3:0] ATEST**: code `n` in 1..9 drives ATEST[n-1], i.e. IO0..IO7
   for 1..8 and VDAC for 9; 0 and 10..15 select nothing.
-* **MISC[5:4]** divider `d`: PCLK = clk / 2^(d+1): 25, 12.5, 6.25 (default)
+* **MISC[5:4]** divider `d`: PCLK = clk / 2^(d+1): 25 (default), 12.5, 6.25
   or 3.125 MHz at 50 MHz.
 
 ## Commands (write to CMD)

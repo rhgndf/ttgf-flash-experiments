@@ -60,6 +60,39 @@ def hres_chain(ly, name, n, l, w=1.0, taps=()):
     return c
 
 
+MOM_P = 0.56        # finger pitch (0.28 wide, 0.28 space) on M1-M3
+MOM_BAR = 0.62      # bus bar height (holds a via row)
+
+
+def mom(ly, name, nf, lf, layers=("M1", "M2", "M3")):
+    """Interdigitated metal-oxide-metal capacitor: nf vertical fingers of
+    length lf per layer, polarity alternating along x and between layers (so
+    lateral and vertical coupling add). Plate A = top bus bar, plate B =
+    bottom bus bar (all layers, stacked with via rows). Origin = lower left."""
+    c = Cell(ly, name)
+    w = (nf - 1) * MOM_P + 0.28
+    yb1 = MOM_BAR                     # top of the bottom bar
+    yf0, yf1 = yb1 + 0.28, yb1 + 0.28 + lf
+    yt0 = yf1 + 0.28                  # bottom of the top bar
+    h = yt0 + MOM_BAR
+    vias = {("M1", "M2"): "V1", ("M2", "M3"): "V2"}
+    for k, lay in enumerate(layers):
+        c.rect(lay, 0, 0, w, yb1)
+        c.rect(lay, 0, yt0, w, h)
+        for i in range(nf):
+            x = i * MOM_P
+            if (i + k) % 2 == 0:      # plate A: from the top bar down
+                c.rect(lay, x, yf0, x + 0.28, yt0)
+            else:                     # plate B: from the bottom bar up
+                c.rect(lay, x, yb1, x + 0.28, yf1)
+    for lo, hi in zip(layers, layers[1:]):
+        for cy in (yb1 / 2, (yt0 + h) / 2):
+            c.via_row(vias[(lo, hi)], 0.2, w - 0.2, cy)
+    c.info = dict(w=w, h=h, ports=dict(A=(layers[-1], (0, yt0, w, h)),
+                                       B=(layers[-1], (0, 0, w, yb1))))
+    return c
+
+
 def hres_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
     nodes = ["A"] + [f"T{j}" if j in taps else f"n{j}" for j in range(1, n)] + ["B"]
     pins = ["A", "B"] + [f"T{j}" for j in sorted(taps)] + [sub]
