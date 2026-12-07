@@ -1,0 +1,68 @@
+{
+  "//": "LibreLane config for tt_um_rhgndf_fgflash (TT GF180 analog 1x2 + VAPWR).",
+  "//": "Run through flow/harden.sh, which sets VERILOG_FILES and the macro views/placement.",
+  "//": "Base: TT's src/config.json + tt-support-tools GF180MCUDTech.librelane_config.",
+
+  "DESIGN_NAME": "tt_um_rhgndf_fgflash",
+  "VERILOG_FILES": ["dir::stub/tt_um_rhgndf_fgflash.v"],
+
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 20,
+  "PL_TARGET_DENSITY_PCT": 60,
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+
+  "//": "---- tile: TT analog 1x2 with VAPWR (pins + die area from the DEF template)",
+  "FP_SIZING": "absolute",
+  "DIE_AREA": [0, 0, 328.72, 325.36],
+  "FP_DEF_TEMPLATE": "dir::def/tt_analog_1x2_pgvaa.def",
+  "TOP_MARGIN_MULT": 1,
+  "BOTTOM_MARGIN_MULT": 1,
+  "LEFT_MARGIN_MULT": 6,
+  "RIGHT_MARGIN_MULT": 6,
+  "IO_PIN_H_LENGTH": 2,
+  "IO_PIN_V_LENGTH": 2,
+  "RT_MAX_LAYER": "Metal4",
+
+  "//": "---- 3.3 V standard cell corners (same as tt-support-tools)",
+  "DEFAULT_CORNER": "nom_tt_025C_3v30",
+  "STA_CORNERS": [
+    "nom_tt_025C_3v30", "nom_ss_125C_3v00", "nom_ff_n40C_3v60",
+    "min_tt_025C_3v30", "min_ss_125C_3v00", "min_ff_n40C_3v60",
+    "max_tt_025C_3v30", "max_ss_125C_3v00", "max_ff_n40C_3v60"
+  ],
+  "LIB": {
+    "*_tt_025C_3v30": ["pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib"],
+    "*_ss_125C_3v00": ["pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00.lib"],
+    "*_ff_n40C_3v60": ["pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib"]
+  },
+
+  "//": "---- power: VDPWR (3.3 V logic), VAPWR (5 V, macro only), VGND",
+  "VDD_PIN": "VDPWR",
+  "GND_PIN": "VGND",
+  "VDD_NETS": ["VDPWR", "VAPWR"],
+  "GND_NETS": ["VGND", "VGND"],
+  "PDN_CFG": "dir::pdn_cfg.tcl",
+  "PDN_MULTILAYER": false,
+  "PDN_MACRO_CONNECTIONS": [
+    "u_core VDPWR VGND VDPWR VGND",
+    "u_core VAPWR VGND VAPWR VGND"
+  ],
+
+  "//": "---- analog macro: keep std cells and their rails out of a halo around it",
+  "FP_MACRO_HORIZONTAL_HALO": 5,
+  "FP_MACRO_VERTICAL_HALO": 5,
+  "PDN_HORIZONTAL_HALO": 5,
+  "PDN_VERTICAL_HALO": 5,
+
+  "//": "---- misc (from TT's default config)",
+  "RUN_LINTER": true,
+  "LINTER_INCLUDE_PDK_MODELS": true,
+  "RUN_KLAYOUT_XOR": false,
+  "RUN_KLAYOUT_DRC": false,
+  "DESIGN_REPAIR_BUFFER_OUTPUT_PORTS": false,
+  "GRT_ALLOW_CONGESTION": true,
+  "RUN_CTS": true,
+  "MAGIC_DEF_LABELS": false,
+  "MAGIC_WRITE_LEF_PINONLY": true
+}
