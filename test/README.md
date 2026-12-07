@@ -7,7 +7,7 @@ cocotb 2.x with Icarus Verilog.
   through `uio_oe`.
 * `fgflash_core_model.v`: behavioural model of the analog macro:
   * per-cell Vth, CHE program, FN erase, read;
-  * RC-filtered sigma-delta VDAC, charge pump and VCMP.
+  * RC-filtered pulse-density VDAC, charge pump and VCMP (VEE/4 > VDAC).
 
   It also checks the controller rules and counts each violation in
   `violations`: SSEL/USEL break-before-make, PRG vs. IOGND/RDEN, WL/CS
@@ -16,11 +16,12 @@ cocotb 2.x with Icarus Verilog.
 * `i2c_master.py`: bit-banged open-drain I2C master that honours and counts
   clock stretching.
 * `test.py`: the tests. They cover:
-  * registers at 100 kHz, 400 kHz and 1 MHz;
-  * READ, PROGRAM (with ISPP), MEM bursts, ERASE_ROW, ERASE_SECTOR and
-    ERASE_CHIP;
-  * pump regulation, WP, busy/ABORT and READ_DISTURB;
-  * MANUAL and MANUAL_HOLD, and the DAC;
+  * registers at 100 kHz, 400 kHz and 1 MHz (write-only configuration
+    checked through the IREF/CLMP/ATEST pins);
+  * READ, PROGRAM (verify failure, verify-only, unverified), MEM bursts,
+    ERASE_ROW, ERASE_SECTOR and ERASE_CHIP;
+  * pump clock divider, VEE regulation, pump timeout, busy/ABORT;
+  * MANUAL and MANUAL_HOLD (all MAN_CTL / MAN_SRC fields), and the DAC;
   * a run at a 10 MHz clock.
 
 The register and command reference is `../docs/registers.md`.

@@ -12,9 +12,9 @@
  *   200 ns after RDEN rises (X before), 0 while RDEN = 0.
  * - Program (CHE): PRG[i] & WL & CS & IOGND=0: Vth rises towards VCG - 1 V
  *   with a per-cell time constant (1.5..2.5 us).
- * - Pump: each PCLK rising edge with PEN=1 moves VEE 2 % towards 12 V; VEE
+ * - Pump: each PCLK rising edge with PEN=1 moves VEE 2 % towards 14 V; VEE
  *   leaks (tau 100 us), PDIS discharges it (tau 300 ns).
- *   VCMP = (VEE/3 > VDAC), continuous.
+ *   VCMP = (VEE/4 > VDAC), continuous.
  * - Erase (FN): field E = VEE - 0.8 * VCG(row); for E > 6.5 V the row's cells
  *   relax towards their erased level (0.5..0.8 V) with
  *   tau = 100 us * 2^((8 V - E) / 0.4 V) (per-cell factor 0.7..1.3).
@@ -160,7 +160,7 @@ module fgflash_core (
   always @(posedge PCLK) begin
     if (PEN === 1'b1) begin
       pclk_edges = pclk_edges + 1;
-      if (PDIS !== 1'b1) vee = vee + (12000.0 - vee) * 0.02;
+      if (PDIS !== 1'b1) vee = vee + (14000.0 - vee) * 0.02;
     end
   end
 
@@ -175,7 +175,7 @@ module fgflash_core (
       vdac = vdac + (((DACD === 1'b1) ? 5000.0 : 0.0) - vdac) * DT / 3000.0;
       if (PDIS === 1'b1) vee = vee - vee * DT / 300.0;
       else vee = vee - vee * DT / 100000.0;
-      VCMP = (vee / 3.0 > vdac);
+      VCMP = (vee / 4.0 > vdac);
       vsel   = src_v(SSEL, vsel);
       vunsel = src_v(USEL, vunsel);
 

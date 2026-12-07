@@ -5,10 +5,17 @@ This file describes what the RTL in `src/` actually does, bit by bit.
 register list. Where the two disagree, this file describes the silicon. The
 differences are listed at the end.
 
+The controller is sized for the tile: about 23.6k um^2 of GF180 standard
+cells (see [Area](#area)). Several features of the first version were removed
+or simplified to get there; they are listed under
+[Removed and simplified features](#removed-and-simplified-features).
+
 Conventions:
 * `clk` is the TT clock, designed for 50 MHz and verified at 10 MHz.
 * A "clock" means one `clk` period. Times in brackets assume 50 MHz.
-* `T(x)` is the pulse-time encoding: `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks.
+* `T(x)` is the pulse-time encoding:
+  `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks, i.e. 1..64 ticks of 1, 16,
+  256 or 4096 clocks.
 * Byte address `A[7:0]`: row = `A[7:4]` (16 rows), column in group = `A[3:0]`.
   One row is one 16-byte page. A sector is 4 rows (`A[7:6]`).
 
@@ -16,14 +23,13 @@ Conventions:
 
 | Pin | Dir | Function |
 |-----|-----|----------|
-| `ui[0]` | in | WP: 1 blocks PRG and PEN completely (see [Write protect](#write-protect)) |
-| `uo[7:0]` | out | debug bus, selected by `DBG` |
+| `uo[7:0]` | out | live status: {busy, err, VCMP (synchronized), PEN, RDEN, any PRG, WL on, DACD} |
 | `uio[0]` | out (push-pull) | INT/BUSY, equal to STATUS[0] |
 | `uio[2]` | open drain | I2C SCL (the controller stretches the clock) |
 | `uio[3]` | open drain | I2C SDA |
-| `ua[0]` | analog | external CG voltage (SSEL/USEL source 3) |
+| `ua[0]` | analog | external CG voltage (SSEL/USEL source 3, manual mode) |
 | `ua[1]` | analog | analog test bus (ATEST) |
-| `ui[7:1]`, `uio[7:4]`, `uio[1]` | | unused. Inputs are ignored; `uio[1]` and `uio[7:4]` are not driven |
+| `ui[7:0]`, `uio[7:4]`, `uio[1]` | | unused. Inputs are ignored; `uio[1]` and `uio[7:4]` are not driven |
 
 ## I2C slave
 
@@ -35,8 +41,8 @@ Conventions:
 * Read: `S 0x40 PTR Sr 0x41 D0 D1 ... NACK P` reads `PTR`, `PTR+1`, and so on.
   A read without a pointer byte starts at the current pointer. The pointer
   persists between transfers.
-* Pointer byte: only bits [5:0] are used, so 0x40..0xFF alias 0x00..0x3F. The
-  pointer increments after every data byte and wraps from 0x3F to 0x00, with
+* Pointer byte: only bits [4:0] are used, so 0x20..0xFF alias 0x00..0x1F. The
+  pointer increments after every data byte and wraps from 0x1F to 0x00, with
   one exception: it does **not** increment while it points at `MEM` (0x05).
   This lets bursts stream through memory.
 * Every data byte is acknowledged, including writes to read-only or
@@ -50,12 +56,11 @@ Conventions:
   `clk` = 10 MHz.
 * The filter detects SCL high and SCL low phases of 2 clocks or more. Keep
   them at least 3 clocks for margin; that covers 100 kHz, 400 kHz and 1 MHz
-  with 50 % duty at any `clk` from 10 to 50 MHz. The Fm+ minimum
-  t_HIGH = 260 ns is 2.6 clocks at 10 MHz.
+  with 50 % duty at any `clk` from 10 to 50 MHz.
 * Clock stretching (SCL held low) happens in two cases:
-  * **MEM read**, when no prefetched byte is ready: SCL is held low after the
-    ACK (address or master ACK), before the first data bit, until the byte
-    has been sensed.
+  * **MEM read**: SCL is held low after the ACK (address or master ACK),
+    before the first data bit, until the byte has been sensed. There is no
+    prefetch, so this happens for every MEM byte.
   * **MEM write**, while a previous PROGRAM is still running: SCL is held low
     after the 8th data bit, before the ACK bit, until the controller can
     accept the byte.
@@ -65,311 +70,279 @@ Conventions:
 
 ## Register map
 
-R = read, W = write, RW = both. Unimplemented bits read 0 and ignore writes.
-Addresses 0x19..0x1F and 0x29..0x3F read 0x00 and ignore writes.
-Configuration and MAN registers keep their value until the next write or a
-reset. `rst_n` resets every register to the value in the Reset column.
+R = read, W = write, RW = both. The configuration registers 0x08..0x12 are
+**write-only**: they read as 0x00. Unimplemented bits ignore writes.
+Addresses 0x13..0x1F read 0x00 and ignore writes. Every register keeps its
+value until the next write or `rst_n`, which resets it to the Reset column.
 
 | Addr | Name | R/W | Reset | Bits |
 |------|------|-----|-------|------|
 | 0x00 | ID | R | 0xF1 | device id |
-| 0x01 | STATUS | R | 0x00 / 0x04 | [0] busy, [1] err, [2] WP pin, [3] VCMP (synchronized), [4] PEN, [7:5] 0 |
-| 0x02 | CMD | RW | 0x00 | write: start a command. Read: [4:0] = the last command started, or 0x12 after ABORT; [7:5] 0 |
+| 0x01 | STATUS | R | 0x00 | [0] busy, [1] err, [2] 0, [3] VCMP (synchronized), [4] PEN, [7:5] 0 |
+| 0x02 | CMD | W | | start a command; reads 0 |
 | 0x03 | ADDR | RW | 0x00 | byte address |
-| 0x04 | DATA | RW | 0xFF | PROGRAM data / READ result |
+| 0x04 | DATA | RW | 0xFF | PROGRAM pattern and verify mask / READ result |
 | 0x05 | MEM | RW | | memory window, see [MEM](#mem-window) |
-| 0x06 | PULSES | R | 0x00 | [4:0] pulses applied by the last PROGRAM / ERASE_* / *_PULSE (0..16) |
-| 0x07 | FAILBITS | R | 0x00 | verify result, see each command. READ_DISTURB uses it as a progress counter |
-| 0x08 | VREAD | RW | 0x66 | DAC code for READ (2.0 V) |
-| 0x09 | VPV | RW | 0x80 | DAC code for program verify (2.5 V) |
-| 0x0A | VEV | RW | 0x4D | DAC code for erase verify (1.5 V) |
-| 0x0B | VPROG | RW | 0xFF | DAC code for the CG during the first program pulse |
-| 0x0C | VERASE | RW | 0x9A | erase target: VEE = 3 x VDAC(VERASE), default 9.0 V |
-| 0x0D | ISPP | RW | 0x00 | added to the program CG code after each program pulse, saturating at 0xFF |
-| 0x0E | TPROG | RW | 0x31 | program / MANUAL pulse width `T(TPROG)` (default 50 clocks = 1 us) |
-| 0x0F | TERASE | RW | 0xC9 | erase pulse width `T(TERASE)`, also the pump timeout (default 40960 clocks = 819 us) |
-| 0x10 | NPULSE | RW | 0x08 | [3:0] max program pulses, [7:4] max erase pulses; **0 means 16** |
-| 0x11 | SENSE | RW | 0x37 | [3:0] IREF, [5:4] CLMP (driven directly onto the macro pins) |
-| 0x12 | TSENSE | RW | 0x20 | sense time = `4 * TSENSE + 1` clocks of RDEN (default 2.6 us) |
-| 0x13 | TCG | RW | 0x40 | settle time = `16 * TCG + 1` clocks (default 20.5 us) |
-| 0x14 | PUMP | RW | 0x13 | [3:0] divider: PCLK = clk / (2 * (div + 1)); [4] regulate (gate PCLK while VCMP = 1) |
-| 0x15 | MODE | RW | 0x07 | [0] verify, [1] program CG from VDAC (else VAPWR), [2] erase inhibit (USEL = VAPWR), [3] READ CG from `ua[0]`, [4] skip pre-read |
-| 0x16 | ATEST | RW | 0x00 | [3:0] 0 off, 1..8 IO0..IO7, 9 VDAC, 10..15 off; [4] keep connected during automatic operations |
-| 0x17 | DBG | RW | 0x00 | [1:0] `uo_out` select, see [Debug bus](#debug-bus) |
-| 0x18 | REPEAT | RW | 0x00 | READ_DISTURB repeat count (x 256 reads) |
-| 0x20 | MAN_WL | RW | 0x00 | [3:0] row, [5] WL on |
-| 0x21 | MAN_CGS0 | RW | 0x00 | CGS[7:0] |
-| 0x22 | MAN_CGS1 | RW | 0x00 | CGS[15:8] |
-| 0x23 | MAN_CS | RW | 0x00 | [3:0] column, [7] CS on |
-| 0x24 | MAN_PRG | RW | 0x00 | PRG[7:0] |
-| 0x25 | MAN_SRC | RW | 0x11 | [3:0] SSEL, [7:4] USEL (one-hot; any other value gives "all off") |
-| 0x26 | MAN_CTL | RW | 0x09 | [0] IOGND, [1] RDEN, [2] PEN, [3] PDIS, [4] pump clock on |
-| 0x27 | MAN_DAC | RW | 0x00 | DAC code while in MANUAL / MANUAL_HOLD |
-| 0x28 | RAW | R | | live DOUT[7:0], not synchronized |
+| 0x06 | PULSES | R | 0x00 | [3:0] pulses applied by the last PROGRAM / ERASE_* |
+| 0x07 | RAW | R | | live DOUT[7:0], not synchronized (0 while RDEN = 0) |
+| 0x08 | VREAD | W | 0x66 | DAC code for READ, idle and manual mode (2.0 V) |
+| 0x09 | VVFY | W | 0x80 | DAC code for program verify (2.5 V) |
+| 0x0A | VPROG | W | 0xFF | DAC code for the CG during program pulses (5.0 V) |
+| 0x0B | VERASE | W | 0x73 | erase target: VEE = 4 x VDAC(VERASE), default 9.0 V |
+| 0x0C | TPULSE | W | 0x31 | program / erase / MANUAL pulse width `T(TPULSE)` (default 50 clocks = 1 us); also the pump timeout |
+| 0x0D | TREAD | W | 0x48 | [7:4] settle `S`, [3:0] sense `N`, see [Timing](#timing-elements) |
+| 0x0E | SENSE | W | 0x37 | [3:0] IREF, [5:4] CLMP (driven directly onto the macro pins) |
+| 0x0F | MODE | W | 0x81 | [0] verify, [7:4] NPULSE: maximum pulses (0..15); [3:1] unused |
+| 0x10 | MISC | W | 0x20 | [3:0] ATEST select, [5:4] pump clock divider |
+| 0x11 | MAN_CTL | W | 0x01 | [0] IOGND, [1] RDEN, [2] PEN, [3] WL on, [4] CS on, [6:5] CG mode |
+| 0x12 | MAN_SRC | W | 0x44 | [1:0] SSEL source, [2] SSEL on, [5:4] USEL source, [6] USEL on |
 
 Notes:
 * **STATUS.busy**, which is also the INT pin, is 1 from the clock after a
-  command is accepted until the command ends. A MEM prefetch does not set
-  busy.
+  command is accepted until the command ends. The READ that serves a MEM
+  read also sets busy.
 * **STATUS.err** is set when:
-  * a verify fails after the maximum number of pulses;
-  * the pump times out;
-  * a command or MEM write is rejected, either because the controller is busy
-    or because WP is set.
+  * a verified PROGRAM still fails after NPULSE pulses;
+  * the pump does not reach VCMP within `T(TPULSE)` clocks;
+  * a command or MEM write is rejected because the controller is busy.
 
   err is cleared when a command is accepted through CMD, or when ADDR is
-  written while the controller is not busy. MEM writes do not clear it, so
-  after a MEM-write burst err reports a failure in any byte of the burst.
-* **ADDR** and **DATA** writes are ignored while busy.
-* VDAC = 5 V x code / 256: 0x66 is 2.0 V, 0x80 is 2.5 V, 0x4D is 1.5 V,
-  0x9A is 3.0 V. VEE regulates to 3 x VDAC.
+  written while idle. MEM writes do not clear it, so after a MEM-write burst
+  err reports a failure in any byte of the burst.
+* **ADDR** and **DATA** writes are ignored while busy, except in MANUAL_HOLD,
+  where they are accepted and take effect at once.
+* VDAC = 5 V x code / 256: 0x66 is 2.0 V, 0x80 is 2.5 V, 0x73 is 2.25 V.
+  The pump regulates VEE to 4 x VDAC (the macro compares VEE/4 with VDAC).
+* **MISC[3:0] ATEST**: code `n` in 1..9 drives ATEST[n-1], i.e. IO0..IO7
+  for 1..8 and VDAC for 9; 0 and 10..15 select nothing.
+* **MISC[5:4]** divider `d`: PCLK = clk / 2^(d+1): 25, 12.5, 6.25 (default)
+  or 3.125 MHz at 50 MHz.
 
 ## Commands (write to CMD)
 
 A command other than ABORT that is written while busy sets err and is
-ignored. With WP = 1, commands 0x02..0x07 set err and are ignored. Undefined
-codes are ignored and do not change err.
+ignored. Undefined codes are ignored and do not change err.
 
 | Code | Name | Summary |
 |------|------|---------|
 | 0x01 | READ | sense the byte at ADDR with CG = VREAD, result in DATA |
-| 0x02 | PROGRAM | program the 0-bits of DATA into ADDR (ISPP, verify at VPV) |
-| 0x03 | ERASE_ROW | erase the row of ADDR (16 bytes), verify every byte at VEV |
-| 0x04 | ERASE_SECTOR | erase the 4-row sector of ADDR (64 bytes), with verify |
-| 0x05 | ERASE_CHIP | erase all 16 rows, with verify |
-| 0x06 | PROG_PULSE | one program pulse on the 0-bits of DATA at ADDR, CG code VPROG, no verify |
-| 0x07 | ERASE_PULSE | one erase pulse on the row of ADDR, no verify |
-| 0x08 | READ_DISTURB | read the byte at ADDR `256 * REPEAT` times |
-| 0x10 | MANUAL | apply the MAN registers, then one `T(TPROG)` pulse |
-| 0x11 | MANUAL_HOLD | apply the MAN registers until ABORT |
+| 0x02 | PROGRAM | program the 0-bits of DATA into ADDR, verify at VVFY |
+| 0x03 | ERASE_ROW | NPULSE erase pulses on the row of ADDR (16 bytes) |
+| 0x04 | ERASE_SECTOR | NPULSE erase pulses on the 4-row sector of ADDR (64 bytes) |
+| 0x05 | ERASE_CHIP | NPULSE erase pulses on all 16 rows |
+| 0x10 | MANUAL | apply the manual pin values, then one `T(TPULSE)` pulse |
+| 0x11 | MANUAL_HOLD | apply the manual pin values until ABORT |
 | 0x12 | ABORT | stop everything and return to idle (accepted at any time) |
 
 ### Timing elements
 
+The timer is a free-running 12-bit prescaler. A *tick* of grid `g` is every
+16^g clocks (1, 16, 256, 4096). Every timed state ends on a tick of its own
+grid, so a state that follows another timed state starts on its grid and its
+length is exact.
+
 | Element | Duration | What is on |
 |---------|----------|-----------|
-| settle | `16 * TCG + 1` clocks, and at least until any SSEL/USEL break-before-make change is complete | biases for the next step, with RDEN, PRG and PEN off |
-| sense | `4 * TSENSE + 1` clocks | RDEN = 1; DOUT is sampled on the last clock |
-| next byte | 1 clock | RDEN = 0, column changes (erase verify and READ_DISTURB, same row) |
-| program pulse | exactly `T(TPROG)` clocks | PRG = mask |
-| pump up | until synchronized VCMP = 1, at most `T(TERASE)` clocks | PEN = 1, PCLK |
-| erase pulse | exactly `T(TERASE)` clocks | PEN = 1, PCLK regulated |
-| discharge | `16 * TCG + 1` clocks | PEN = 0, PDIS = 1 |
+| settle | `S*256+1` .. `(S+1)*256` clocks (exactly `(S+1)*256` after a pulse of grid >= 2); ends on a 256-clock tick, and not before any SSEL/USEL break-before-make change is complete. A settle before a pulse also waits for a tick of the pulse grid | biases for the next step, RDEN, PRG and PEN off |
+| sense | exactly `(N+1)*16` clocks | RDEN = 1; DOUT is sampled on the last clock |
+| program pulse | exactly `T(TPULSE)` clocks | PRG = ~DATA |
+| pump up | until synchronized VCMP = 1 on a tick of the TPULSE grid; at most `T(TPULSE)` clocks | PEN = 1, PCLK regulated |
+| erase pulse | exactly `T(TPULSE)` clocks | PEN = 1, PCLK regulated |
+| discharge | a settle | PEN = 0, PDIS = 1 |
+
+Defaults (TREAD = 0x48): settle 1025..1280 clocks (20.5..25.6 us; the DAC
+filter needs about 17 us for a full-scale step), sense 144 clocks (2.9 us).
+At 10 MHz, TREAD = 0x14 gives similar times.
 
 RDEN, PRG and PEN come straight from flip-flops, so they have no glitches.
 They change on the clock edge where the state changes.
 
 ### READ (0x01)
-1. **settle.** CG(row) = VREAD on SSEL, or `ua[0]` when MODE[3] = 1. WL(row)
-   and CS(col) are on, IOGND = 0. The settle is skipped (0 clocks) when the
-   controller is in *read standby* for this row (see below).
+1. **settle.** CG(row) = VREAD on SSEL. WL(row) and CS(col) are on,
+   IOGND = 0.
 2. **sense.** DATA <- DOUT.
 
-FAILBITS and PULSES are not changed. Duration: `16*TCG + 4*TSENSE + 3`
-clocks (23 us), or `4*TSENSE + 3` clocks (2.6 us) from standby.
-
-**Read standby.** After a READ or READ_DISTURB, CGS(row of ADDR) stays on
-while the controller is idle, with SSEL as for READ and the DAC at VREAD. WL, CS and RDEN are off. The next READ
-or MEM read in the same row then skips the CG settle. Standby is cancelled by:
-* writing ADDR, VREAD or MODE;
-* ABORT;
-* ADDR moving to a different row through MEM;
-* any command that is not a READ.
+PULSES is not changed. Duration about `256*(S+1) + 16*(N+1)` clocks
+(23 us at the defaults).
 
 ### PROGRAM (0x02)
-* BEGIN: PULSES <- 0, mask <- ~DATA, CG code <- VPROG.
-* **Pre-read**, if MODE[0] = 1 and MODE[4] = 0: settle and sense at VPV, then
-  mask <- mask & DOUT. Bits that already read as programmed are dropped.
+DATA is the pattern: its 0 bits are the bits to program. It is also the
+verify mask: a bit that reads programmed becomes 1 and is never pulsed again.
+
+* BEGIN: PULSES <- 0.
+* If MODE[0] = 1 (verify): settle and sense at VVFY, DATA <- DATA | ~DOUT.
 * Loop:
-  1. If MODE[0] = 1 and mask = 0: done, with err = 0.
-  2. If PULSES = NPULSE[3:0], where 0 means 16: done. err = 1 if MODE[0] = 1.
-  3. **settle** with CG = VDAC(CG code) when MODE[1] = 1, else VAPWR. WL and
-     CS are on and IOGND = 0.
-  4. **program pulse**: PRG = mask for `T(TPROG)` clocks. Then PULSES += 1
-     and CG code += ISPP, saturating at 0xFF.
-  5. If MODE[0] = 1: verify by settling and sensing at VPV, then
-     mask <- mask & DOUT. Bits that pass are never pulsed again.
-* FAILBITS = mask, the bits that still fail verify. With verify off,
-  FAILBITS = ~DATA and exactly NPULSE[3:0] pulses are applied.
-* One pulse at the default settings takes about 2230 clocks (45 us): settle,
-  then pulse, then settle, then sense.
+  1. If MODE[0] = 1 and DATA = 0xFF: done, err = 0.
+  2. If PULSES = NPULSE: done. err = 1 if MODE[0] = 1.
+  3. **settle** with CG = VDAC(VPROG), WL and CS on, IOGND = 0.
+  4. **program pulse**: PRG = ~DATA for `T(TPULSE)` clocks. PULSES += 1.
+  5. If MODE[0] = 1: verify (settle and sense at VVFY), DATA <- DATA | ~DOUT.
+* Afterwards DATA = 0xFF on success; after a failure its 0 bits are the bits
+  that did not verify. With verify off DATA is unchanged and exactly NPULSE
+  pulses are applied. NPULSE = 0 with verify on is a verify-only check.
+* One pulse at the default settings takes about 2600 clocks (52 us): settle,
+  pulse, settle, sense.
+* ISPP: write a higher VPROG and issue PROGRAM again; the verify at the start
+  skips the bits that are already done.
 
 ### ERASE_ROW / ERASE_SECTOR / ERASE_CHIP (0x03 / 0x04 / 0x05)
-The region is the row of ADDR, the sector `ADDR[7:6]`, or all 16 rows.
-* BEGIN: PULSES <- 0, FAILBITS <- 0xFF.
-* **Verify pass**, run first when MODE[0] = 1 and MODE[4] = 0. It starts with
-  FAILBITS <- 0, then visits every byte of the region in address order. For
-  each row: settle at VEV, then for each byte sense, with a 1-clock gap
-  between bytes. Each byte does FAILBITS |= ~DOUT, so FAILBITS ends up as
-  the OR of all programmed bits in the region.
-* Loop:
-  1. If MODE[0] = 1 and FAILBITS = 0: done.
-  2. If PULSES = NPULSE[7:4], where 0 means 16: done. err = 1 if MODE[0] = 1.
-  3. **settle** with SSEL = GND, CGS on for the rows of the region, WL and CS
-     off, USEL = VAPWR if MODE[2] = 1 (inhibit), else GND. The DAC is set to
-     VERASE.
-  4. **pump up**: PEN = 1, PCLK runs, until the synchronized VCMP = 1. If
-     that takes more than `T(TERASE)` clocks: err = 1, discharge, and stop.
-  5. **erase pulse** for `T(TERASE)` clocks, with PCLK regulated when
-     PUMP[4] = 1. Then PULSES += 1.
-  6. **discharge**: PEN = 0, PDIS = 1.
-  7. If MODE[0] = 1: run the verify pass again.
-* With MODE[0] = 0, exactly NPULSE[7:4] pulses are applied, where 0 means 16,
-  and FAILBITS stays 0xFF.
-* Verify-pass time: rows x (`16*TCG + 1`) + bytes x (`4*TSENSE + 2`) clocks.
-  For a row that is 1025 + 16 x 130 = 3105 clocks (62 us). For the whole chip
-  it is 49,680 clocks (1 ms).
+The region is the row of ADDR, the sector `ADDR[7:6]` (rows 4s..4s+3), or all
+16 rows. There is no erase verify: check the region with a MEM read burst.
 
-### PROG_PULSE (0x06) / ERASE_PULSE (0x07)
-These are one pulse of the PROGRAM or ERASE_ROW loop with no pre-read and no
-verify, whatever MODE[0] is. PROG_PULSE uses CG code VPROG and mask ~DATA.
-ERASE_PULSE works on the row of ADDR. PULSES = 1 afterwards. err is set only
-by a pump timeout.
+* BEGIN: PULSES <- 0. Then NPULSE times:
+  1. **settle** with SSEL = GND, CGS on for the rows of the region, WL and CS
+     off, USEL = VAPWR (inhibits the other rows). The DAC is set to VERASE.
+  2. **pump up**: PEN = 1, PCLK runs until the synchronized VCMP = 1. If that
+     takes more than `T(TPULSE)` clocks: err = 1, PEN off, back to idle.
+  3. **erase pulse** for `T(TPULSE)` clocks with PCLK regulated (bang-bang:
+     PCLK stops while VCMP = 1). PULSES += 1.
+  4. **discharge**: PEN = 0, PDIS = 1.
 
-### READ_DISTURB (0x08)
-The byte at ADDR is read `256 * REPEAT` times, with CG = VREAD and SSEL
-chosen as for READ. The row is settled once; each read is sense followed by
-a 1-clock gap. FAILBITS counts down from REPEAT, once per 256 reads, so it
-shows progress. DATA holds the last result. REPEAT = 0 does nothing.
+TPULSE is shared with PROGRAM: set it before each kind of operation (e.g.
+0x31 = 1 us for programming, 0x93 = 20 x 256 clocks = 102 us for erasing).
 
 ### MANUAL (0x10) and MANUAL_HOLD (0x11)
-In both modes the macro pins come from the MAN registers:
+In both modes the macro pins are set from MAN_CTL, MAN_SRC, ADDR and DATA:
 
 | Pin | Value |
 |-----|-------|
-| WL | `1 << MAN_WL[3:0]` if MAN_WL[5], else 0 |
-| CS | `1 << MAN_CS[3:0]` if MAN_CS[7], else 0 |
-| CGS | {MAN_CGS1, MAN_CGS0} |
-| SSEL / USEL | MAN_SRC halves, if one-hot or zero; otherwise 0000. Break-before-make is applied |
-| DACD | sigma-delta of MAN_DAC |
+| WL | `1 << ADDR[7:4]` if MAN_CTL[3], else 0 |
+| CS | `1 << ADDR[3:0]` if MAN_CTL[4], else 0 |
+| CGS | MAN_CTL[6:5]: 0 none, 1 the row of ADDR, 2 the sector of ADDR (4 rows), 3 all rows |
+| SSEL | `1 << MAN_SRC[1:0]` if MAN_SRC[2], else 0000 (sources: 0 GND, 1 VAPWR, 2 VDAC, 3 `ua[0]`). Break-before-make is applied |
+| USEL | `1 << MAN_SRC[5:4]` if MAN_SRC[6], else 0000 |
+| DACD | VREAD |
 | IOGND | MAN_CTL[0] |
-| RDEN | MAN_CTL[1] and MAN_PRG = 0 |
-| PRG | MAN_PRG during the pulse / hold, only if MAN_CTL[0] = 0, MAN_CTL[1] = 0 and WP = 0 |
-| PEN | MAN_CTL[2] during the pulse / hold, only if WL is off (MAN_WL[5] = 0) and WP = 0 |
-| PDIS | MAN_CTL[3], forced to 1 whenever PEN = 0 |
-| PCLK | runs while PEN = 1 and MAN_CTL[4] = 1, gated by VCMP if PUMP[4] = 1 |
+| RDEN | MAN_CTL[1] |
+| PRG | ~DATA during the pulse / hold, only if MAN_CTL[0] = 0 and MAN_CTL[1] = 0 |
+| PEN | MAN_CTL[2] during the pulse / hold, only if MAN_CTL[3] = 0 (WL off) |
+| PDIS | NOT PEN |
+| PCLK | runs while PEN = 1, divided by MISC[5:4], stopped while VCMP = 1 |
 
-* **MANUAL**: one settle, with PRG and PEN off, then one pulse of `T(TPROG)`
-  clocks with PRG and PEN as in the table. Then the controller returns to
-  idle.
-* **MANUAL_HOLD**: the values apply at once, with no settle, until ABORT. MAN
-  registers may be rewritten while holding and take effect immediately. MEM
-  reads return DATA without sensing, and ADDR still increments. MEM writes
-  and other commands are rejected, which sets err.
+* **MANUAL**: one settle, with PRG and PEN off, then one pulse of
+  `T(TPULSE)` clocks with PRG and PEN as in the table. Then the controller
+  returns to idle.
+* **MANUAL_HOLD**: the values apply at once, with no settle, until ABORT.
+  MAN_CTL, MAN_SRC, ADDR, DATA, VREAD, SENSE and MISC may be rewritten while
+  holding and take effect immediately (change ADDR with WL and CS off). RAW
+  shows DOUT live, so this is also the way to sense with an external CG
+  voltage (SSEL = `ua[0]`). MEM reads return DATA without sensing and leave
+  ADDR unchanged. MEM writes and other commands are rejected, which sets err.
 
 ### ABORT (0x12)
 ABORT is accepted in any state and returns to idle on the next clock:
 * RDEN, PRG and PEN go off, and PDIS goes on;
 * SSEL and USEL go to GND through break-before-make;
-* any prefetch and read standby are cancelled;
-* CMD reads back 0x12.
+* a sensed MEM byte that was not yet sent is dropped.
 
-PULSES, FAILBITS and err keep their values.
+PULSES, DATA and err keep their values.
 
 ## MEM window
 
-* **Read**. The slave returns the byte at ADDR, then ADDR += 1, wrapping from
-  0xFF to 0x00. If no sensed byte for ADDR is ready, SCL is stretched while a
-  READ runs. After every MEM byte is loaded, the controller prefetches the
-  next one in the background, so DATA ends up holding the byte at the new
-  ADDR. Within a row, each prefetch takes `4*TSENSE + 3` clocks, which hides
-  completely behind a byte at 1 MHz. A row change costs one CG settle.
+* **Read**. For every byte the slave stretches SCL while a READ of ADDR runs
+  (settle + sense), returns the byte, then ADDR += 1, wrapping from 0xFF to
+  0x00. A burst therefore costs one settle and one sense per byte; set a
+  short settle (TREAD[7:4] = 0) for long bursts.
 * **Write**. The controller writes DATA and starts a PROGRAM at ADDR. When
   the program finishes, ADDR += 1. A further MEM byte is stretched until the
   previous program is done, so a burst programs consecutive bytes.
-* Any register write cancels a running or finished prefetch. Reading MEM
-  after that starts a new READ at ADDR, with stretching.
-* MEM in MANUAL_HOLD: a read returns DATA without sensing.
-* A MEM write while busy is not rejected. SCL is stretched until the
-  controller is idle, except in MANUAL_HOLD, where the write is rejected
-  (err = 1). A MEM write rejected because WP = 1 still updates DATA but
-  programs nothing.
-
-## Write protect
-
-While `ui[0]` = 1:
-* commands 0x02..0x07 and MEM writes are rejected and set err;
-* PRG and PEN are forced to 0, also in MANUAL / MANUAL_HOLD. The PEN gate
-  also makes PDIS = 1.
-
-READ, READ_DISTURB and the manual bias pins still work.
+* Any register write drops a sensed byte that was not yet sent; the next MEM
+  read senses ADDR again.
 
 ## Analog drive details
 
 * **SSEL / USEL** are one-hot registers. A change always passes through
-  0000 for at least 2 clocks (break-before-make). After reset both are 0000;
-  they move to GND (0001) after the break. Automatic selection:
+  0000 for 2 clocks (break-before-make, one shared counter). After reset both
+  are 0000; they move to GND (0001) after the break. Automatic selection:
 
   | State | SSEL | USEL |
   |-------|------|------|
-  | READ / READ_DISTURB settle and sense, read standby | VDAC, or `ua[0]` if MODE[3] | GND |
-  | verify (PROGRAM at VPV, ERASE at VEV) | VDAC | GND |
-  | program settle and pulse | VDAC if MODE[1], else VAPWR | GND |
-  | erase settle, pump, pulse and discharge | GND | VAPWR if MODE[2], else GND |
-  | idle, other | GND | GND |
+  | read / verify settle and sense | VDAC | GND |
+  | program settle and pulse | VDAC | GND |
+  | erase settle, pump, pulse and discharge | GND | VAPWR (inhibit) |
+  | idle | GND | GND |
 
-* **DAC** (DACD) is a first-order sigma-delta: an 8-bit accumulator with
-  DACD = carry out. The density is exactly code/256 over every 256-clock
-  window. The code comes from the first of these that applies:
-  1. MAN_DAC in manual states;
-  2. VERASE in erase states;
-  3. the ISPP CG code in program states;
-  4. VPV in PROGRAM verify;
-  5. VEV in ERASE verify;
-  6. VREAD otherwise, including idle.
-* **CGS**: the selected row (reads, programs, read standby), the erase
-  region (erase states), or MAN_CGS. Otherwise 0, so every CG is on
-  VCG_UNSEL.
+* **DAC** (DACD) is a pulse-density DAC: a binary rate multiplier on the
+  free-running prescaler. In the clock where the lowest set bit of the
+  counter is bit `j`, DACD = code[7-j], so code bit `k` is output 2^k times
+  per 256 clocks, evenly spaced. The density is exactly code/256 over every
+  256-clock period (the same mean as a first-order sigma-delta, without its
+  accumulator). The code is VERASE in erase states, VPROG in program states,
+  VVFY in the verify reads of PROGRAM, and VREAD otherwise (idle, READ,
+  manual).
+* **CGS**: the row of ADDR in read, verify and program states, the erase
+  region in erase states, MAN_CTL[6:5] in manual mode, otherwise 0 (every CG
+  on VCG_UNSEL).
 * **WL / CS** are on only in read, verify and program states (row and column
-  of ADDR, or of the erase-verify scan address) and in manual mode. They are
-  never on while PEN = 1.
-* **IOGND** is 1 except in read, verify and program states, or as MAN_CTL[0]
-  in manual mode.
-* **PDIS** = NOT PEN in automatic mode.
-* **PCLK** = clk / (2 * (PUMP[3:0] + 1)) while PEN = 1. It is held low while
-  PEN = 0, and, with PUMP[4] = 1, while the 2-FF synchronized VCMP = 1. The
-  default is 6.25 MHz.
-* **ATEST**: code `n` in 1..9 drives ATEST[n-1]. Codes 1..8 select IO0..IO7,
-  9 selects VDAC. It is connected while idle and in manual mode; during other
-  operations it is connected only if ATEST[4] = 1.
+  of ADDR) and in manual mode. They are never on while PEN = 1.
+* **IOGND** is 1 except in read, verify and program states, or MAN_CTL[0] in
+  manual mode.
+* **PDIS** = NOT PEN.
+* **PCLK** = clk / 2^(MISC[5:4]+1) while PEN = 1; held low while PEN = 0 and
+  while the 2-FF synchronized VCMP = 1 (bang-bang regulation of VEE).
+* **ATEST** is connected while idle and in manual mode, never during
+  automatic operations.
 * **IREF / CLMP** = SENSE[3:0] / SENSE[5:4], static.
 
-## Debug bus (`uo_out`, DBG[1:0])
+## Removed and simplified features
 
-| DBG | uo[7] | uo[6] | uo[5] | uo[4] | uo[3] | uo[2] | uo[1] | uo[0] |
-|-----|-------|-------|-------|-------|-------|-------|-------|-------|
-| 0 | busy | err | VCMP (sync) | PEN | RDEN | any PRG | WL on | DACD |
-| 1 | DOUT[7] | | | | | | | DOUT[0] |
-| 2 | prefetch valid | read standby | op[1] | op[0] | state[3] | state[2] | state[1] | state[0] |
-| 3 | ADDR[7] | | | | | | | ADDR[0] |
+Compared with the first version of the controller (44k um^2):
 
-The state encoding is 0 idle, 1 decide, 2 program settle, 3 program pulse,
-4 read settle, 5 sense, 6 next byte, 7 begin, 8 erase settle, 9 pump up,
-10 erase pulse, 11 discharge, 12 manual settle, 13 manual pulse, 14 manual
-hold.
+| Removed / changed | Replacement |
+|-------------------|-------------|
+| READ_DISTURB, REPEAT | repeated READ commands |
+| PROG_PULSE, ERASE_PULSE | PROGRAM with MODE = 0x10 (one pulse, no verify); ERASE_* with NPULSE = 1 |
+| write protect (WP on `ui[0]`) | none |
+| MEM prefetch, read standby | every MEM read byte stretches for a settle + sense |
+| erase verify (VEV) | MEM read of the region |
+| ISPP register, MODE[4] skip pre-read | rewrite VPROG and re-issue PROGRAM; the first verify replaces the pre-read |
+| FAILBITS | DATA after PROGRAM (0 bits = failed) |
+| TPROG / TERASE, TSENSE / TCG | one TPULSE (`T(x)` encoding) and one TREAD (settle and sense nibbles), shared timer |
+| NPULSE register (16 = max) | MODE[7:4], 0..15 (0 = verify only) |
+| MODE[1] program CG from VAPWR | VPROG = 0xFF (5.0 V x 255/256), or manual mode |
+| MODE[2] erase inhibit off | always on |
+| MODE[3] READ CG from `ua[0]` | manual mode with SSEL = `ua[0]` and RAW |
+| PUMP register (4-bit divider, regulation off) | MISC[5:4] power-of-two divider, always regulated |
+| ATEST[4] connect during operations | none |
+| DBG select | `uo_out` fixed to the status view |
+| MAN_WL / MAN_CS / MAN_CGS0/1 / MAN_PRG / MAN_DAC | ADDR row/column, CG mode in MAN_CTL, PRG = ~DATA, DAC = VREAD |
+| MAN_CTL PDIS and pump-clock bits | PDIS = NOT PEN, PCLK runs with PEN |
+| readback of configuration registers and CMD | write-only |
+| first-order sigma-delta DAC | binary rate multiplier (same density) |
+
+## Area
+
+GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
+`yosys synth -flatten -top fgflash_ctrl; dfflibmap; abc; stat`:
+
+| Block | Storage | Area (um^2) |
+|-------|---------|-------------|
+| `fgflash_i2c` | 32 FF | 4,757 |
+| `fgflash_seq` | 51 FF | 9,406 |
+| `fgflash_drv` | 14 FF | 5,323 |
+| `fgflash_regs`: write decode, read mux | | 1,157 |
+| `fgflash_lreg`: configuration registers | 78 latches | 3,693 |
+| `fgflash_ctrl` glue | | 123 |
+| sum of the blocks (hierarchical synthesis) | | 24,459 |
+| **flattened `fgflash_ctrl`** | 97 FF + 78 latches | **23,581** |
+
+Flattened: flip-flops 7,034, latches 3,692, combinational logic 12,855.
+The first version was 44.2k um^2.
 
 ## Differences from `docs/architecture.md`
 
-* **NPULSE**: a field value of 0 means 16 pulses. With the reset value 0x08,
-  ERASE_* allows 16 pulses rather than 0.
-* **CMD reads back** the last command, not write-only.
-* **DBG** has 2 bits, giving 4 debug views.
-* **PULSES** is 5 bits wide (0..16).
-* **TSENSE** = 4 clocks per LSB and **TCG** = 16 clocks per LSB. A
-  quantization of +1 clock is added to each.
+* The register map, commands and MAN registers are the reduced set above,
+  not the list in `docs/architecture.md`.
+* **VEE** regulates to 4 x VDAC (the macro divides VEE by 4), not 3 x.
 * **err** also flags rejected commands and pump timeouts. It is cleared by an
   accepted CMD or by an ADDR write.
-* **Pump timeout**: if VCMP is not reached within `T(TERASE)`, the erase stops
+* **Pump timeout**: if VCMP is not reached within `T(TPULSE)`, the erase stops
   with err set.
-* **MEM**: the pointer does not auto-increment on MEM, so bursts stream. The
-  byte is prefetched, and DATA holds the prefetched byte.
-* **Read standby** is new.
-* **MODE[3]** (`ua[0]` as CG) applies to READ and READ_DISTURB only. Verify
-  always uses VDAC.
+* **MEM**: the pointer does not auto-increment on MEM, so bursts stream.
 * **MANUAL**: PRG, PEN and RDEN are gated in hardware to follow the macro
-  rules. A MAN_SRC half that is not one-hot is replaced by 0000.
+  rules.
 * **ATEST**: the macro's ATEST bus is also connected while idle and in manual
   mode.
-* **Storage**: configuration and MAN registers are latches with asynchronous
-  reset, written from a flip-flop strobe, to save area. The I2C pointer and
-  write data are stable for several clocks around the strobe.
+* **Storage**: configuration registers are latches with asynchronous reset,
+  written from a flip-flop strobe, to save area. The I2C pointer and write
+  data are stable for several clocks around the strobe.
