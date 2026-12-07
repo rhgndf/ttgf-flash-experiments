@@ -17,7 +17,7 @@ A device is Dev(name, kind, w, l, sd, g): `sd` lists the nf+1 S/D nets from left
 to right, `g` the nf gate nets. Bulk is VSS (NMOS) / the VDD net (PMOS).
 """
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from devices import LMIN, SD_END, mos, mv_region, ntap, ptap
 from gf180 import Cell
@@ -242,16 +242,9 @@ def stack(ly, name, tiers, ports, width=None, lines=(), route_order=None,
         for n in (t.get("vss", "VSS"), t.get("vdd", "VAPWR")):
             if n not in supplies:
                 supplies.append(n)
-    c.info = dict(w=W, h=Htot, ports=port_boxes, devs=devs, rt=rt, supplies=supplies,
+    c.info = dict(w=W, h=Htot, ports=port_boxes, devs=devs, supplies=supplies,
                   rails=pins)
     return c
-
-
-def autocell(ly, name, devs, ports, vdd="VAPWR", vss="VSS", width=None, hv=True,
-             route_order=None, layers=("M1", "M2", "M3"), cost=None, slack=0.0):
-    """Single-tier cell (see stack())."""
-    return stack(ly, name, [dict(devs=devs, vdd=vdd, vss=vss, hv=hv)], ports, width=width,
-                 route_order=route_order, layers=layers, cost=cost, slack=slack)
 
 
 def fit(build, ly, name, *args, **kw):
@@ -266,10 +259,6 @@ def fit(build, ly, name, *args, **kw):
         except RouteError as e:
             last = e
     raise last
-
-
-def autocell_fit(ly, name, devs, ports, **kw):
-    return fit(autocell, ly, name, devs, ports, **kw)
 
 
 def netlist(name, devs, ports, supplies=("VSS", "VAPWR")):
@@ -291,9 +280,8 @@ def netlist(name, devs, ports, supplies=("VSS", "VAPWR")):
 def label(c):
     """Text labels on every port (one per net) and on the supply rails."""
     for net, pbs in c.info["ports"].items():
-        layer, (x0, y0, x1, y1) = pbs[0]
-        c.rect(layer + "_LBL", x0, y0, x1, y1)
-        c.label(layer + "_LBL", net, (x0 + x1) / 2, (y0 + y1) / 2)
+        layer, box = pbs[0]
+        c.pin_label(layer, net, box)
     for net in c.info["supplies"]:
         layer, (x0, y0, x1, y1) = c.info["rails"][net][0]
         c.label("M1_LBL", net, x0 + 0.3, (y0 + y1) / 2)

@@ -120,16 +120,21 @@ esac
 # the LEF is always re-derived from the GDS, so the two can never disagree
 "$PYTHON" "$REPO/analog/gen/lef_from_gds.py" "$MACRO_GDS" -c $MACRO_NAME -v "$MACRO_BB" -o "$MACRO_LEF"
 
-# placement: bottom left of the tile, x 4.48 (0.56 um grid): the macro's
-# UA0/UA1 pins are drawn for this offset, right above ua[0]/ua[1] (die x
-# 309.40 / 265.72).
-read -r MW MH < <("$PYTHON" - "$MACRO_LEF" <<'EOF'
+# placement: bottom left of the tile, with the macro's UA0 pin right above
+# ua[0] (x from the tile DEF; the macro draws UA0/UA1 for that, at x 4.48)
+read -r MW MH UX < <("$PYTHON" - "$MACRO_LEF" "$FLOW/def/tt_analog_2x2_pgvaa.def" <<'EOF'
 import re, sys
-m = re.search(r"SIZE\s+(\S+)\s+BY\s+(\S+)", open(sys.argv[1]).read())
-print(m.group(1), m.group(2))
+lef, tile = (open(p).read() for p in sys.argv[1:])
+w, h = re.search(r"SIZE\s+(\S+)\s+BY\s+(\S+)", lef).groups()
+a, b = re.search(r"PIN UA0\b.*?RECT\s+(\S+)\s+\S+\s+(\S+)", lef, re.S).groups()
+dbu = float(re.search(r"UNITS DISTANCE MICRONS (\d+)", tile).group(1))
+ua0 = float(re.search(r"- ua\[0\] .*?PLACED \( (\d+)", tile, re.S).group(1)) / dbu
+x = round(ua0 - (float(a) + float(b)) / 2, 3)
+assert abs(x / 0.56 - round(x / 0.56)) < 1e-6, f"macro x {x}: not on the 0.56 um grid"
+print(w, h, x)
 EOF
 )
-MACRO_X=${MACRO_X:-4.48}
+MACRO_X=${MACRO_X:-$UX}
 MACRO_Y=${MACRO_Y:-5.04}
 echo "macro $MACRO_NAME ${MW}x${MH} um: $MACRO_INST at ($MACRO_X, $MACRO_Y)"
 
@@ -157,7 +162,6 @@ done
 echo "RTL ($RTL): ${SOURCES[*]}"
 
 # config = flow/config.json + sources + macro (dir:: paths stay relative to flow/)
-mkdir -p "$FLOW/runs"
 RUN_CONFIG=$FLOW/runs/$TAG.config.json
 "$PYTHON" - "$FLOW/config.json" "$RUN_CONFIG" "$MACRO_NAME" "$MACRO_INST" "$MACRO_GDS" \
   "$MACRO_LEF" "$MACRO_BB" "$MACRO_X" "$MACRO_Y" "$MW" "$MH" "${SOURCES[@]}" <<'EOF'
@@ -168,6 +172,7 @@ cfg = json.load(open(src))
 cfg["VERILOG_FILES"] = sources
 cfg["MACROS"] = {name: {"gds": [gds], "lef": [lef], "vh": [vh],
                         "instances": {inst: {"location": [x, y], "orientation": "N"}}}}
+cfg["PDN_MACRO_CONNECTIONS"] = [f"{inst} {p} VGND {p} VGND" for p in ("VDPWR", "VAPWR")]
 # no signal routing on Metal4 over the analog macro (the PDN stripes still cross it)
 cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, round(x + mw, 3), round(y + mh, 3)]]
 # Rows left/right of the macro: a sliver narrower than 20 um holds no stripe

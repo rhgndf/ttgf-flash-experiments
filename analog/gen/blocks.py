@@ -4,6 +4,7 @@ Every builder returns (Cell, spice_subckt). 3.3 V inputs from the controller
 are level shifted to 0/VAPWR where they control 5 V nodes.
 """
 from autocell import Dev, fit, netlist, stack
+from bitcell import P
 
 L5 = 0.6            # 5 V minimum L on the placement grid
 LL = 2.28           # long L for mirrors (0.60 + 0.56 k keeps gates on grid)
@@ -17,7 +18,6 @@ def ls_devs(p, inp, o, ob):
 
 
 def build(ly, name, tiers, ports, width=None, **kw):
-    from router import RouteError
     if width:                     # fixed width: no slack to add
         c = stack(ly, name, tiers, ports, width=width, **kw)
     else:
@@ -46,18 +46,16 @@ def lsw(ly, name="lsw"):
     return build(ly, name, [dict(devs=devs)], ports)
 
 
-GROUP_W = 29.2                 # one IO group of the array: 2.0 strap + 16 x 1.70
+GROUP_W = 2.0 + 16 * P().px    # one IO group of the array: 2.0 strap + 16 columns
 CH_Y0 = 8.82                   # first channel line (on the router grid)
 CH_P = 0.84                    # line pitch (a via pad on an M3 line needs 0.61)
 CH_GAP = 14.0                  # channel height between the mux tier and the SA tier
 
 
-def bl_x(p):
+def bl_x():
     """x of the 16 bit lines inside a group (origin = left edge of its strap)."""
-    out = []
-    for q in range(8):
-        out += [2.0 + 3.4 * q + 0.36, 2.0 + 3.4 * q + 3.04]
-    return out
+    p = P()
+    return [2.0 + 2 * p.px * q + x for q in range(8) for x in (p.bl_x, 2 * p.px - p.bl_x)]
 
 
 def colgrp(ly, k, name=None):
@@ -104,7 +102,7 @@ def colgrp(ly, k, name=None):
     for net, y in (("RDEN", 23.66), ("VCLAMP", 26.18), ("VBP", 28.70),
                    ("IOGND", 31.78), ("ATB", 34.30)):
         lines.append((net, "M3", (0, y - 0.14, W, y + 0.14)))
-    ports = {f"BL{i}": ("M2", "b", x) for i, x in enumerate(bl_x(None))}
+    ports = {f"BL{i}": ("M2", "b", x) for i, x in enumerate(bl_x())}
     for net, x in (("PRG", 3.86), ("AT", 9.46), ("CSI0", 15.06), ("CSI1", 20.66),
                    ("DOUT", 26.26)):
         if k is not None or not net.startswith("CSI"):
@@ -124,7 +122,8 @@ VCG_CH = [("SSEL0", "VS", "VSS"), ("SSEL1", "VS", "VAPWR"), ("SSEL2", "VS", "VDA
 
 def vcgsel(ly, name="vcgsel", per_tier=3):
     """Nine level-shifted transmission gates (one per VCG_CH entry), per_tier
-    per tier. Inputs on the top edge, analog nets on the bottom edge."""
+    per tier. Digital inputs on the right edge, analog nets on the top edge (it
+    sits in the bottom-left corner of the macro's band)."""
     tiers = []
     n = len(VCG_CH)
     for t in range((n + per_tier - 1) // per_tier):
@@ -135,10 +134,9 @@ def vcgsel(ly, name="vcgsel", per_tier=3):
             devs += [Dev(f"tn{k}", "n", 1.9, L5, [a, b, a], [f"O{k}"] * 2),
                      Dev(f"tp{k}", "p", 1.9, L5, [a, b, a], [f"OB{k}"] * 2)]
         tiers.append(dict(devs=devs, mirror=(t % 2 == 1)))
-    ports = {ch[0]: ("M2", "t", None) for ch in VCG_CH}
-    ports["VDPWR"] = ("M2", "t", None)
-    for net in ("VS", "VU", "ATB", "VDAC", "UA0"):
-        ports[net] = ("M2", "b", None)
+    ports = {n: ("M2", "r", 1.62 + 2.24 * i)
+             for i, n in enumerate([ch[0] for ch in VCG_CH] + ["VDPWR"])}
+    ports.update({n: ("M2", "t", None) for n in ("VS", "VU", "ATB", "VDAC", "UA0")})
     return build(ly, name, tiers, ports)
 
 
@@ -254,7 +252,6 @@ if __name__ == "__main__":
     from autocell import label
     from gf180 import new_layout, write
     import drc
-    import lvs
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     which = sys.argv[2:] or ["ls2", "lsw"]
@@ -267,5 +264,4 @@ if __name__ == "__main__":
         write(ly, g)
         open(os.path.join(out, nm + ".spice"), "w").write(sp)
         print(nm, "size", c.info["w"], c.info["h"])
-        drc.run(g, nm, quiet=False)
-        lvs.run(g, os.path.join(out, nm + ".spice"), nm)
+        drc.check(g, os.path.join(out, nm + ".spice"), nm)

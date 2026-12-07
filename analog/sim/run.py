@@ -10,9 +10,6 @@ import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-
-
 def deck_with_models(text, corner="typical"):
     m = os.path.join(os.environ["PDK_ROOT"], os.environ.get("PDK", "gf180mcuD"),
                      "libs.tech/ngspice")

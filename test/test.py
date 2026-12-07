@@ -23,7 +23,7 @@ C_READ, C_PROGRAM, C_ERASE_ROW, C_ERASE_SECTOR, C_ERASE_CHIP = 0x01, 0x02, 0x03,
 C_MANUAL, C_MANUAL_HOLD, C_ABORT = 0x10, 0x11, 0x12
 
 # reset values of the write-only configuration registers 0x08..0x12
-CFG_RESET = [0x66, 0x80, 0xFF, 0x73, 0x31, 0x48, 0x37, 0x81, 0x20, 0x01, 0x44]
+CFG_RESET = [0x66, 0x80, 0xFF, 0x73, 0x31, 0x48, 0x37, 0x81, 0x00, 0x01, 0x44]
 
 FAST_TPULSE = 0x93   # 20 x 256 clocks (~100 us at 50 MHz)
 ERASE_MODE = 0x11    # one erase pulse
@@ -78,12 +78,15 @@ class Env:
             assert data == 0xFF, f"PROGRAM {addr:#04x}: DATA {data:#04x}"
         return pulses
 
-    async def erase(self, code, addr, tpulse=FAST_TPULSE, mode=ERASE_MODE):
+    async def start_erase(self, code, addr, tpulse=FAST_TPULSE, mode=ERASE_MODE):
         await self.wr(TPULSE, tpulse)
         await self.wr(MODE, mode)
         await self.wr(ADDR, addr)
         await self.cmd(code)
         assert self.busy()
+
+    async def erase(self, code, addr, tpulse=FAST_TPULSE, mode=ERASE_MODE):
+        await self.start_erase(code, addr, tpulse, mode)
         await self.wait_idle()
         st = await self.status()
         assert st & ST_ERR == 0, f"erase failed {st:#04x}"
@@ -92,6 +95,14 @@ class Env:
     async def mem_read(self, addr, n):
         await self.wr(ADDR, addr)
         return await self.i2c.read_regs(MEM, n)
+
+    async def pclk_period(self):
+        """PCLK period (clocks) once the pump starts."""
+        await RisingEdge(self.core.PEN)
+        await RisingEdge(self.core.PCLK)
+        t0 = get_sim_time("ns")
+        await RisingEdge(self.core.PCLK)
+        return round((get_sim_time("ns") - t0) / self.period_ns)
 
     def violations(self):
         return int(self.core.violations.value)
@@ -359,7 +370,7 @@ async def test_banks(dut):
 
     async def watch():      # bank 1 operations never drive the IO groups of bank 0
         while True:
-            await RisingEdge(dut.clk)
+            await First(core.PRG.value_change, core.ATEST.value_change)
             if int(core.PRG.value) & 0x00FF or int(core.ATEST.value) & 0x00FF:
                 bad.append((get_sim_time("ns"), int(core.PRG.value), int(core.ATEST.value)))
 
@@ -381,11 +392,7 @@ async def test_banks(dut):
     assert await env.read_byte(0x23) == 0xFF
 
     # BANK is ignored while busy; ERASE_ROW (row 4) erases the row in both banks
-    await env.wr(TPULSE, FAST_TPULSE)
-    await env.wr(MODE, ERASE_MODE)
-    await env.wr(ADDR, 0x40)
-    await env.cmd(C_ERASE_ROW)
-    assert env.busy()
+    await env.start_erase(C_ERASE_ROW, 0x40)
     await env.wr(BANK, 0x00)
     assert await env.rd(BANK) == 0x01
     await env.wait_idle()
@@ -406,15 +413,8 @@ async def test_pump_regulation(dut):
     env = await setup(dut)
     core = env.core
     await env.program(0x95, 0x00)
-    await env.wr(TPULSE, 0xA7)                # 40 x 256 clocks ~ 205 us
-    await env.wr(MODE, ERASE_MODE)
-    await env.wr(ADDR, 0x95)
-    await env.cmd(C_ERASE_ROW)
-    await RisingEdge(core.PEN)
-    await RisingEdge(core.PCLK)
-    t0 = get_sim_time("ns")
-    await RisingEdge(core.PCLK)
-    period = round((get_sim_time("ns") - t0) / env.period_ns)
+    await env.start_erase(C_ERASE_ROW, 0x95, tpulse=0xA7)   # 40 x 256 clocks ~ 205 us
+    period = await env.pclk_period()
     assert period == 2, f"PCLK period {period} clocks"   # MISC[5:4] = 0
     # wait until the pump reached the target (VCMP seen), then observe
     while int(core.VCMP.value) == 0:
@@ -436,14 +436,11 @@ async def test_pump_regulation(dut):
     assert await env.rd(PULSES) == 1
     assert (await env.status()) & ST_ERR == 0
     assert await env.read_byte(0x95) == 0xFF
-    # fastest pump clock: clk / 2
-    await env.wr(MISC, 0x00)
+    # divider 2: clk / 8
+    await env.wr(MISC, 0x20)
     await env.cmd(C_ERASE_ROW)
-    await RisingEdge(core.PEN)
-    await RisingEdge(core.PCLK)
-    t0 = get_sim_time("ns")
-    await RisingEdge(core.PCLK)
-    assert round((get_sim_time("ns") - t0) / env.period_ns) == 2
+    period = await env.pclk_period()
+    assert period == 8, f"PCLK period {period} clocks"
     await env.cmd(C_ABORT)
     env.check_rules()
 
@@ -453,10 +450,7 @@ async def test_pump_timeout(dut):
     """The pump must reach VCMP within one TPULSE: else the erase stops with err."""
     env = await setup(dut)
     await env.wr(VERASE, 0xF0)                # 4 x 4.7 V: above the pump's reach
-    await env.wr(TPULSE, 0x81)                # 2 x 256 clocks
-    await env.wr(MODE, ERASE_MODE)
-    await env.wr(ADDR, 0x40)
-    await env.cmd(C_ERASE_ROW)
+    await env.start_erase(C_ERASE_ROW, 0x40, tpulse=0x81)   # 2 x 256 clocks
     await env.wait_idle()
     assert (await env.status()) & ST_ERR
     assert await env.rd(PULSES) == 0

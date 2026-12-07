@@ -27,18 +27,16 @@ set PAIR_OFFSET  10.0   ;# first VDPWR stripe, from core x origin
 set VAPWR_PITCH  80.0
 set VAPWR_OFFSET 30.0   ;# first VAPWR stripe, from core x origin
 set VAPWR_TIE_Y  315.48 ;# VAPWR Metal3 tie, centre from core y origin (3.92)
-set MACRO_INSTS  {u_core}           ;# fgflash_core
+set MACRO_INST   u_core             ;# fgflash_core (flow/harden.sh MACRO_INST)
 
 # ---- nets / domain ----------------------------------------------------------
 set block [ord::get_db_block]
-foreach {name type} {VAPWR POWER} {
-    set net [$block findNet $name]
-    if { $net == "NULL" } {
-        set net [odb::dbNet_create $block $name]
-    }
-    $net setSpecial
-    $net setSigType $type
+set net [$block findNet VAPWR]
+if { $net == "NULL" } {
+    set net [odb::dbNet_create $block VAPWR]
 }
+$net setSpecial
+$net setSigType POWER
 
 set_voltage_domain -name CORE -power VDPWR -ground VGND -secondary_power {VAPWR}
 
@@ -98,7 +96,7 @@ add_pdn_connect \
 # ---- analog macro: Metal3 straps -> Metal4 stripes --------------------------
 define_pdn_grid \
     -macro \
-    -instances $MACRO_INSTS \
+    -instances $MACRO_INST \
     -name macro_grid \
     -starts_with POWER \
     -halo "$::env(PDN_HORIZONTAL_HALO) $::env(PDN_VERTICAL_HALO)"

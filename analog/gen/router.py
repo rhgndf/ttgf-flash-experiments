@@ -17,7 +17,7 @@ import itertools
 
 import klayout.db as db
 
-from gf180 import DBU, R
+from gf180 import DBU
 
 PITCH = 0.28
 WW = 0.28                      # wire width
@@ -55,6 +55,7 @@ class Router:
         self.vowner = [dict() for _ in self.layers]  # routed via nodes: node -> net
         self.vl = [dict() for _ in self.layers]      # vias li -> li+1: node -> net
         self.routes = {}                              # net -> (nodes set, vias set)
+        self.owned = {}                    # (net, layer) -> existing metal of that net
         # keepout boxes (um): no routing nodes inside, on any layer
         self.keepout = [tuple(keepout_box) for keepout_box in keepout]
         self.ko = [(int((a - x0) / pitch) - 1, int((b - y0) / pitch) - 1,
@@ -118,7 +119,7 @@ class Router:
         except shapes that coincide with a pin box given in `pins`
         ({net: [(layer, box)]}), which get that net as owner."""
         pinmap = {}
-        self.owned = {}                    # (net, layer) -> existing metal of that net
+        self.owned = {}
         for net, plist in (pins or {}).items():
             for layer, box in _flat(plist):
                 pinmap.setdefault(layer, []).append((box, net))
@@ -183,12 +184,10 @@ class Router:
     def _targets(self, net, pin, inset=0.1):
         """Access points of a pin: grid nodes whose centre lies inside the pin box
         shrunk by `inset` (so wires/pads land centred on the pin, no slivers).
-        A pin ("ANY", [pins]) is reached through any one of its members."""
+        A pin ("ANY", [pins]) is reached through any one of its members.
+        Sorted, so the routing does not depend on the string hash seed."""
         if pin[0] == "ANY":
-            out = set()
-            for p in pin[1]:
-                out |= self._targets(net, p, inset)
-            return out
+            return sorted({t for p in pin[1] for t in self._targets(net, p, inset)})
         layer, (x0, y0, x1, y1) = pin
         if x1 - x0 < 2 * inset:
             x0 = x1 = (x0 + x1) / 2
@@ -211,7 +210,7 @@ class Router:
                 if (self._free(li, n, net, via=True) and self._free(lu, n, net, via=True)
                         and self._vok(li, n, net)):
                     out.add((lu, n, "down", li))
-        return out
+        return sorted(out)
 
     def _vok(self, li, n, net=None):
         """No via (any net) between li and li+1 at a neighbouring node, and no
@@ -256,10 +255,10 @@ class Router:
         return None
 
     def route(self, net, pins, max_expand=400000):
-        self.pins.setdefault(net, [])
-        self.pins[net] += [p for p in pins if p not in self.pins[net]]
         """Connect all pins of `net` (list of (layer, box)). Pins already routed
         in a previous call for the same net are kept."""
+        self.pins.setdefault(net, [])
+        self.pins[net] += [p for p in pins if p not in self.pins[net]]
         nodes, vias = self.routes.get(net, (set(), set()))
         tlists = [self._targets(net, p) for p in pins]
         for k, t in enumerate(tlists):
@@ -328,6 +327,14 @@ class Router:
             bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
             tx = None
         hs = self.hstep
+        memo = {}                          # the tables do not change during a search
+
+        def free(li, n, via=False):
+            k = (li, n, via)
+            r = memo.get(k)
+            if r is None:
+                r = memo[k] = self._free(li, n, net, via)
+            return r
 
         def h(n):
             if tx is None:
@@ -375,12 +382,13 @@ class Router:
             ch, cv = self.cost[lname]
             for di, dj, cst in ((1, 0, ch), (-1, 0, ch), (0, 1, cv), (0, -1, cv)):
                 m = (n[0] + di, n[1] + dj)
-                if self._free(li, m, net):
+                if free(li, m):
                     self._relax(g, prev, openq, cnt, cur, (li, m), g[cur] + cst, h)
+            if not free(li, n, True):
+                continue
             for l2 in (li - 1, li + 1):
                 if 0 <= l2 < len(self.layers):
-                    if (self._free(li, n, net, via=True) and self._free(l2, n, net, via=True)
-                            and self._vok(min(li, l2), n, net)
+                    if (free(l2, n, True) and self._vok(min(li, l2), n, net)
                             and not self._recent_via(prev, srcmap, cur, min(li, l2), n)):
                         self._relax(g, prev, openq, cnt, cur, (l2, n), g[cur] + VIA_COST, h)
         return None
@@ -460,11 +468,10 @@ class Router:
                     if pl == lname:
                         pins.insert(_dbox(pb))
                 # same-net metal next to the route: close notches against it too
-                own = getattr(self, "owned", {}).get((net, lname))
+                own = self.owned.get((net, lname))
                 if own is not None:
                     pins += own.interacting(reg.sized(int(0.3 / DBU)))
-                patch = db.Region()
-                allr = (reg + patch + pins).merged()
+                allr = (reg + pins).merged()
                 d = int(close / DBU)
                 closed = allr.sized(d).sized(-d)
                 # opening: drop thin bridges the closing made between pads

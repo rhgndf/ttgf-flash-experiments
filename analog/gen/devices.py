@@ -5,7 +5,7 @@ Devices are drawn with vertical gate fingers over a horizontal COMP strip.
 the caller around a group of devices with `mv_region`); `hv=False` gives 3.3 V
 devices. Wells, taps and the Dualgate region are added by the enclosing cell.
 """
-from gf180 import R, col_span, snap
+from gf180 import R, col_span
 
 LMIN = {("n", True): 0.6, ("p", True): 0.5, ("n", False): 0.28, ("p", False): 0.28}
 SD_END = {True: 0.44, False: 0.37}     # COMP overhang past the outer gate (>= DF.6)
@@ -117,16 +117,3 @@ def _tap_contacts(c, x0, y0, x1, y1, m1):
         c.contact_col((x0 + x1) / 2, y0 + e, y1 - e, m1=False)
         if m1:
             c.rect("M1", (x0 + x1) / 2 - 0.17, y0, (x0 + x1) / 2 + 0.17, y1)
-
-
-def wire(c, layer, pts, w):
-    """Manhattan path through pts (list of (x, y)) as rectangles of width w."""
-    for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
-        if abs(xa - xb) > 1e-9 and abs(ya - yb) > 1e-9:
-            raise ValueError("non-manhattan segment")
-        c.rect(layer, min(xa, xb) - w / 2, min(ya, yb) - w / 2,
-               max(xa, xb) + w / 2, max(ya, yb) + w / 2)
-
-
-def snapc(v):
-    return snap(v)

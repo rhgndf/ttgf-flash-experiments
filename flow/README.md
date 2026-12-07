@@ -48,7 +48,7 @@ and `gf180mcu_fd_io`); yosys, openroad, magic, netgen, klayout on `PATH`.
 |------|-----|
 | macro | `--macro stub`: `analog/gen/macro_stub.py` writes `analog/build/fgflash_core.gds`. `--macro real`: uses `$MACRO_GDS` (default `analog/build/fgflash_core.gds`) untouched. Either way `analog/gen/lef_from_gds.py` re-derives `fgflash_core.lef` from the GDS (pin directions from `flow/stub/fgflash_core.v`), so GDS and LEF cannot disagree. |
 | RTL | `--rtl stub`: `flow/stub/tt_um_rhgndf_fgflash.v`; `--rtl src`: `source_files` of `info.yaml`. The macro blackbox `flow/stub/fgflash_core.v` is given to Yosys as the macro's `vh` view, never as RTL; the flow refuses a source that defines `module fgflash_core`. |
-| floorplan | die area and all signal pins from `flow/def/tt_analog_2x2_pgvaa.def` (copy of tt-support-tools `tech/gf180mcuD/def/analog/`). Macro placed (`MACROS.instances`, 0.56 um grid, orientation N) at the bottom left, **(4.48, 5.04)**, so its UA0/UA1 pins sit above ua[0]/ua[1] (same x in the 1x2 and 2x2 templates; `MACRO_X`, `MACRO_Y` override). Rows under the macro are cut with a 5 um halo; the logic gets the rows above the macro and the ~125 um right of it; a sliver < 20 um left or right of the macro gets no rows (halo widened automatically). |
+| floorplan | die area and all signal pins from `flow/def/tt_analog_2x2_pgvaa.def` (copy of tt-support-tools `tech/gf180mcuD/def/analog/`). Macro placed (`MACROS.instances`, 0.56 um grid, orientation N) at the bottom left, **(4.48, 5.04)**: `harden.sh` takes x from the macro LEF and the tile DEF so that UA0 sits right above ua[0] (`MACRO_X`, `MACRO_Y` override). Rows under the macro are cut with a 5 um halo; the logic gets the rows above the macro and the ~125 um right of it; a sliver < 20 um left or right of the macro gets no rows (halo widened automatically). |
 | PDN | `flow/pdn_cfg.tcl`: vertical **Metal4** stripes, 2.4 um wide, core height: VDPWR/VGND pairs every 40 um (VDPWR centres x = 13.36 + 40k, VGND = 17.76 + 40k, k = 0..16) on the std-cell rails, and **VAPWR** every 80 um (x = 33.36 + 80k, k = 0..8). All stripes run over the macro; a macro grid drops Via3 arrays wherever a stripe crosses the macro's Metal3 power strap of the same net. VAPWR feeds no std cell, so the VAPWR stripes right of the macro would float; one horizontal **Metal3 VAPWR strap** (2 um, y 318.40 .. 320.40, middle of the top row) ties all VAPWR stripes together. All stripes are the design's power pins. No Metal5. |
 | routing | max layer Metal4, no Metal4 signal routing over the macro (`ROUTING_OBSTRUCTIONS`, the PDN still crosses it). UA0/UA1 are on the ordinary nets `ua[0]`/`ua[1]`: the router drops a short Metal4/Via3 stub from each ua pin at the die edge to the macro pin right above it. |
 | signoff | LibreLane's checks (route DRC, Magic DRC on the DEF/LEF view with the macro as an abstract (`MAGIC_DRC_USE_GDS: false`; the macro GDS is signed off with the KLayout deck), antenna, STA corners, IR drop) plus LVS: Netgen.LVS when `netgen` is Open Circuit Design's netgen, else `flow/lvs_check.py` (see workarounds). KLayout DRC (`--drc`) and the TT precheck (`--precheck`) on the result. |
@@ -82,11 +82,10 @@ the following drops in with `flow/harden.sh --rtl src --macro real`.
      and at least 1.12 um apart (stub: 2.24 um pitch). Inputs see 3.3 V logic
      from the std cells; outputs must drive a std-cell input (a few fF + wire).
    * **UA0 / UA1**: Metal3, on the **bottom edge** (touching y = 0), ~3 um
-     wide, centred at macro x = (die x of the ua pin) - MACRO_X: for the real
-     macro (MACRO_X = 4.48) **304.92** (UA0) and **261.24** (UA1), right above
-     ua[0] (die x 309.40) and ua[1] (die x 265.72); for the 300 um stub
-     (MACRO_X = 14.56) 294.84 and 251.16. Other x positions work but make the
-     router jog.
+     wide, centred at macro x **304.92** (UA0) and **261.24** (UA1): with the
+     macro at x = 4.48 they sit right above ua[0] (die x 309.40) and ua[1]
+     (die x 265.72). `harden.sh` places the macro from the UA0 position (the
+     x must land on the 0.56 um grid); UA1 must keep the same 43.68 um offset.
    * **Power**: VDPWR, VAPWR, VGND as horizontal **Metal3 straps** that span
      the macro width (stub: x 1 .. W-1, 5 um tall, one set near the bottom and
      one near the top). Each strap must be >= 2.6 um tall (room for a Via3

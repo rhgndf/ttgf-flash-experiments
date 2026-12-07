@@ -132,23 +132,9 @@ def hres_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
     return "\n".join(L) + "\n"
 
 
-def sim_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
-    """Same subckt for ngspice (the PDK model is a subckt: X ... r_length/r_width)."""
-    s = hres_netlist(name, n, l, w, taps, sub)
-    out = []
-    for line in s.splitlines():
-        if line.startswith("R"):
-            p = line.split()
-            out.append(f"X{p[0]} {p[1]} {p[2]} {p[3]} ppolyf_u_3k r_length={l}e-6 r_width={w}e-6")
-        else:
-            out.append(line)
-    return "\n".join(out) + "\n"
-
-
-def label(c, sub="VSS"):
-    for net, (layer, (x0, y0, x1, y1)) in c.info["ports"].items():
-        c.rect(layer + "_LBL", x0, y0, x1, y1)
-        c.label(layer + "_LBL", net, (x0 + x1) / 2, (y0 + y1) / 2)
+def label(c):
+    for net, (layer, box) in c.info["ports"].items():
+        c.pin_label(layer, net, box)
 
 
 if __name__ == "__main__":

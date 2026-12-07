@@ -65,12 +65,11 @@ module fgflash_core (
   integer violations, check_en;
   integer pclk_edges;         // PCLK rising edges with PEN=1
   integer prg_pulses;         // rising edges of |PRG
-  integer probe_idx;
-  real    probe_vth;
   reg [3:0] ssel_last_nz, usel_last_nz, ssel_p, usel_p;
   reg       prg_any_p;
-  integer   i, r, c, n_wl, n_cs, row_wl, col_cs, ci;
-  real      e, tau, vcg, vsat, x;
+  integer   i, r, ci;
+  integer   n_wl, n_cs, row_wl, col_cs, k_sel;   // WL / CS decode
+  real      vcg, vsat, xs, xu, x;
   reg       pending;
 
   function integer hash(input integer a, input integer salt);
@@ -105,6 +104,15 @@ module fgflash_core (
       4'b1000: src_v = ua0_mv;
       default: src_v = prev;     // floating (or illegal): keep
     endcase
+  endfunction
+
+  // erase exposure per step of a row whose CG is at vcg (0 below 6.5 V field)
+  function real exposure(input real vcg_mv);
+    real ef;
+    begin
+      ef = vee - 0.8 * vcg_mv;
+      exposure = (ef > 6500.0) ? DT / (100000.0 * $pow(2.0, (8000.0 - ef) / 400.0)) : 0.0;
+    end
   endfunction
 
   function integer onehot0(input [15:0] v);
@@ -152,9 +160,9 @@ module fgflash_core (
     bbm_min_ns = 30.0;
     rden_t = 0.0; ssel_zero_t = 0.0; usel_zero_t = 0.0;
     violations = 0; check_en = 0; pclk_edges = 0; prg_pulses = 0;
-    probe_idx = 0; probe_vth = 0.0;
     ssel_last_nz = 4'b0001; usel_last_nz = 4'b0001; ssel_p = 4'b0001; usel_p = 4'b0001;
     prg_any_p = 1'b0;
+    n_wl = 0; row_wl = 0; n_cs = 0; col_cs = 0;
     DOUT = 16'h0000; VCMP = 1'b0;
   end
 
@@ -167,6 +175,15 @@ module fgflash_core (
   end
 
   always @(posedge RDEN) rden_t = $realtime;
+
+  // ---------------------------------------------------------------- selection
+  always @(WL or CS) begin
+    n_wl = 0; row_wl = 0; n_cs = 0; col_cs = 0;
+    for (k_sel = 0; k_sel < 16; k_sel = k_sel + 1) begin
+      if (WL[k_sel] === 1'b1) begin n_wl = n_wl + 1; row_wl = k_sel; end
+      if (CS[k_sel] === 1'b1) begin n_cs = n_cs + 1; col_cs = k_sel; end
+    end
+  end
 
   // ---------------------------------------------------------------- main integration loop
   initial begin
@@ -181,21 +198,14 @@ module fgflash_core (
       vsel   = src_v(SSEL, vsel);
       vunsel = src_v(USEL, vunsel);
 
-      // ---- selection
-      n_wl = 0; row_wl = 0; n_cs = 0; col_cs = 0;
-      for (i = 0; i < 16; i = i + 1) begin
-        if (WL[i] === 1'b1) begin n_wl = n_wl + 1; row_wl = i; end
-        if (CS[i] === 1'b1) begin n_cs = n_cs + 1; col_cs = i; end
-      end
-
       // ---- erase exposure
       if (vee > 6000.0) begin
+        xs = exposure(vsel);
+        xu = exposure(vunsel);
         for (r = 0; r < 16; r = r + 1) begin
-          vcg = (CGS[r] === 1'b1) ? vsel : vunsel;
-          e = vee - 0.8 * vcg;
-          if (e > 6500.0) begin
-            tau = 100000.0 * $pow(2.0, (8000.0 - e) / 400.0);
-            xer[r] = xer[r] + DT / tau;
+          x = (CGS[r] === 1'b1) ? xs : xu;
+          if (x > 0.0) begin
+            xer[r] = xer[r] + x;
             pending = 1'b1;
           end
         end
@@ -230,8 +240,6 @@ module fgflash_core (
         vcg = (CGS[row_wl] === 1'b1) ? vsel : vunsel;
         for (i = 0; i < 16; i = i + 1) DOUT[i] = (vcg > vth[row_wl * 256 + i * 16 + col_cs]);
       end
-
-      if (probe_idx >= 0 && probe_idx < 4096) probe_vth = vth[probe_idx];
 
       // ---- rule checks
       if (check_en != 0) begin

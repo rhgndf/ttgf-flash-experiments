@@ -51,10 +51,6 @@
   "GND_NETS": ["VGND", "VGND"],
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "PDN_MULTILAYER": false,
-  "PDN_MACRO_CONNECTIONS": [
-    "u_core VDPWR VGND VDPWR VGND",
-    "u_core VAPWR VGND VAPWR VGND"
-  ],
 
   "//": "---- analog macro: keep std cells and their rails out of a halo around them",
   "FP_MACRO_HORIZONTAL_HALO": 5,

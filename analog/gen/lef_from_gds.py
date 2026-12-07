@@ -85,6 +85,16 @@ def parse_blackbox(path, module=None):
     return name, dirs
 
 
+# the macro's blackbox: pin names, directions and the order of the logic pins
+MACRO_BB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "flow", "stub", "fgflash_core.v")
+
+
+def logic_pins(path=MACRO_BB):
+    """The input/output (not inout) pins of a blackbox, in declaration order."""
+    return [n for n, d in parse_blackbox(path)[1].items() if d != "INOUT"]
+
+
 def pin_use(name):
     base = re.sub(r"\[\d+\]$", "", name)
     if base in POWER_NAMES:

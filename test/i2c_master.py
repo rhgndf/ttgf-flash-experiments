@@ -8,7 +8,6 @@ The testbench (tb.v) wires SCL/SDA as wired-AND busses: the master drives
 """
 
 from cocotb.triggers import RisingEdge, Timer
-from cocotb.utils import get_sim_time
 
 
 class I2CError(Exception):
@@ -20,11 +19,9 @@ class I2CMaster:
         self.dut = dut
         self.addr = addr
         self.stretch_count = 0
-        self.stretch_ns = 0.0
         self.set_freq(freq_hz)
 
     def set_freq(self, freq_hz):
-        self.freq = freq_hz
         self.t = 1e9 / freq_hz / 2.0  # half period in ns
 
     async def _wait(self, ns):
@@ -34,10 +31,8 @@ class I2CMaster:
         self.dut.scl_m.value = 1
         await Timer(1, unit="ns")
         if int(self.dut.scl_bus.value) == 0:
-            t0 = get_sim_time("ns")
             await RisingEdge(self.dut.scl_bus)
             self.stretch_count += 1
-            self.stretch_ns += get_sim_time("ns") - t0
 
     async def _clock(self, sda_out):
         """One SCL period starting with SCL low.  Returns SDA sampled mid-high."""
@@ -92,32 +87,28 @@ class I2CMaster:
         return v
 
     # ------------------------------------------------------------ register access
-    async def write_regs(self, ptr, data):
+    async def _send(self, b, what):
+        """Write one byte; on NACK end the transfer and raise."""
+        if not await self.write_byte(b):
+            await self.stop()
+            raise I2CError(f"{what} NACK")
+
+    async def _select(self, ptr):
+        """START, device address (write) and register pointer."""
         await self.start()
-        if not await self.write_byte(self.addr << 1):
-            await self.stop()
-            raise I2CError("address NACK")
-        if not await self.write_byte(ptr):
-            await self.stop()
-            raise I2CError("pointer NACK")
+        await self._send(self.addr << 1, "address")
+        await self._send(ptr, "pointer")
+
+    async def write_regs(self, ptr, data):
+        await self._select(ptr)
         for d in data:
-            if not await self.write_byte(d):
-                await self.stop()
-                raise I2CError("data NACK")
+            await self._send(d, "data")
         await self.stop()
 
     async def read_regs(self, ptr, n):
-        await self.start()
-        if not await self.write_byte(self.addr << 1):
-            await self.stop()
-            raise I2CError("address NACK")
-        if not await self.write_byte(ptr):
-            await self.stop()
-            raise I2CError("pointer NACK")
+        await self._select(ptr)
         await self.restart()
-        if not await self.write_byte((self.addr << 1) | 1):
-            await self.stop()
-            raise I2CError("read address NACK")
+        await self._send((self.addr << 1) | 1, "read address")
         out = []
         for i in range(n):
             out.append(await self.read_byte(ack=(i != n - 1)))

@@ -75,12 +75,17 @@ R = dict(
 )
 
 
+def _fit(a, b, s, sp):
+    """(n, start, length) of as many s-wide cuts at spacing sp as fit in a..b,
+    centred."""
+    n = max(1, int((b - a + sp) // (s + sp)))
+    total = n * s + (n - 1) * sp
+    return n, (a + b) / 2 - total / 2, total
+
+
 def col_span(y1, y2):
     """(n, m1_lo, m1_hi) of a contact column placed by Cell.contact_col(y1, y2)."""
-    s, sp = R["co"], R["co_sp"]
-    n = max(1, int((y2 - y1 + sp) // (s + sp)))
-    total = n * s + (n - 1) * sp
-    y0 = (y1 + y2) / 2 - total / 2
+    n, y0, total = _fit(y1, y2, R["co"], R["co_sp"])
     return n, y0 - 0.06, y0 + total + 0.06
 
 
@@ -121,6 +126,11 @@ class Cell:
     def pin(self, metal, text, x1, y1, x2, y2):
         """Drawn metal + label shape (GF180 uses datatype 10 for pin labels)."""
         self.rect(metal, x1, y1, x2, y2)
+        self.pin_label(metal, text, (x1, y1, x2, y2))
+
+    def pin_label(self, metal, text, box):
+        """Label shape over an existing metal box, text at its centre."""
+        x1, y1, x2, y2 = box
         self.rect(metal + "_LBL", x1, y1, x2, y2)
         self.label(metal + "_LBL", text, (x1 + x2) / 2, (y1 + y2) / 2)
 
@@ -183,9 +193,7 @@ class Cell:
     def contact_row(self, x1, x2, cy, m1=True):
         """As many contacts as fit between x1..x2 (contact edges) at height cy."""
         s, sp = R["co"], R["co_sp"]
-        n = max(1, int((x2 - x1 + sp) // (s + sp)))
-        total = n * s + (n - 1) * sp
-        x0 = (x1 + x2) / 2 - total / 2
+        n, x0, total = _fit(x1, x2, s, sp)
         for i in range(n):
             cx = x0 + s / 2 + i * (s + sp)
             self.rect_c("CONT", cx, cy, s, s)
@@ -197,9 +205,7 @@ class Cell:
         """Contacts between y1..y2 (contact edges) at x=cx; M1 strip of width mw
         (>= 0.32: 0.05 side overlap needs the 0.06 end-of-line overlap, CO.6b)."""
         s, sp = R["co"], R["co_sp"]
-        n = max(1, int((y2 - y1 + sp) // (s + sp)))
-        total = n * s + (n - 1) * sp
-        y0 = (y1 + y2) / 2 - total / 2
+        n, y0, total = _fit(y1, y2, s, sp)
         for i in range(n):
             cy = y0 + s / 2 + i * (s + sp)
             self.rect_c("CONT", cx, cy, s, s)
@@ -209,10 +215,8 @@ class Cell:
 
     def via_row(self, via, x1, x2, cy, lo=None, hi=None, enc=0.06):
         """Row of vias (V1/V2/V3) between x1..x2 at cy with landing metals."""
-        s, sp = 0.26, 0.26
-        n = max(1, int((x2 - x1 + sp) // (s + sp)))
-        total = n * s + (n - 1) * sp
-        x0 = (x1 + x2) / 2 - total / 2
+        s, sp = R["v1"], R["v1_sp"]            # the same for V2 and V3
+        n, x0, total = _fit(x1, x2, s, sp)
         for i in range(n):
             self.rect_c(via, x0 + s / 2 + i * (s + sp), cy, s, s)
         for m in (lo, hi):
@@ -221,10 +225,9 @@ class Cell:
         return n
 
     def via_col(self, via, cx, y1, y2, lo=None, hi=None, enc=0.06):
-        s, sp = 0.26, 0.26
-        n = max(1, int((y2 - y1 + sp) // (s + sp)))
-        total = n * s + (n - 1) * sp
-        y0 = (y1 + y2) / 2 - total / 2
+        """Column of vias between y1..y2 at cx with landing metals."""
+        s, sp = R["v1"], R["v1_sp"]
+        n, y0, total = _fit(y1, y2, s, sp)
         for i in range(n):
             self.rect_c(via, cx, y0 + s / 2 + i * (s + sp), s, s)
         for m in (lo, hi):

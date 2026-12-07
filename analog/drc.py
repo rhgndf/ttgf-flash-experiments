@@ -43,6 +43,16 @@ def run(gds, top, decks="all,-density,-antenna", threads=4, quiet=False):
     return counts
 
 
+def check(gds, netlist, top):
+    """DRC and LVS of one cell, run concurrently. True if both are clean."""
+    from concurrent.futures import ThreadPoolExecutor
+    import lvs
+    with ThreadPoolExecutor(2) as ex:
+        d = ex.submit(run, gds, top)
+        lv = ex.submit(lvs.run, gds, netlist, top)
+        return not sum(d.result().values()) and lv.result()
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("gds")

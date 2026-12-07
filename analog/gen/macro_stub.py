@@ -33,22 +33,7 @@ import lef_from_gds  # noqa: E402
 
 TRACK0, PITCH = 0.28, 0.56  # Metal1-4 routing grid of the TT GF180 tiles
 
-# logic pins along the top edge, left to right
-LOGIC_PINS = (
-    [f"WL[{i}]" for i in range(16)]
-    + [f"CGS[{i}]" for i in range(16)]
-    + [f"CS[{i}]" for i in range(16)]
-    + [f"PRG[{i}]" for i in range(16)]
-    + ["IOGND", "RDEN"]
-    + [f"IREF[{i}]" for i in range(4)]
-    + [f"CLMP[{i}]" for i in range(2)]
-    + [f"SSEL[{i}]" for i in range(4)]
-    + [f"USEL[{i}]" for i in range(4)]
-    + ["DACD", "PEN", "PCLK", "PDIS"]
-    + [f"ATEST[{i}]" for i in range(17)]
-    + [f"DOUT[{i}]" for i in range(16)]
-    + ["VCMP"]
-)
+LOGIC_PINS = lef_from_gds.logic_pins()     # along the top edge, left to right
 
 
 def on_track(x):
@@ -109,7 +94,7 @@ def main():
     ly = build(a.width, a.height, a.pin_pitch, a.ua0_x, a.ua1_x, a.strap_width)
     write(ly, gds)
     print(f"wrote {gds}")
-    lef_from_gds.write_lef(gds, lef, "fgflash_core", os.path.join(REPO, "flow", "stub", "fgflash_core.v"))
+    lef_from_gds.write_lef(gds, lef, "fgflash_core", lef_from_gds.MACRO_BB)
 
 
 if __name__ == "__main__":

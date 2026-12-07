@@ -32,12 +32,14 @@ from autocell import label as label_stack
 from bitcell import P, array as fg_array, array_netlist, label_array
 from blocks import (GROUP_W, VCG_CH, bias, cmp, colgrp, dacls, pdiode, pumpdrv,
                     vcgsel)
-from cells5v import RD_TRACKS, RD_W, row_driver2, row_driver2_netlist
+from cells5v import RD_W, row_driver, row_driver_netlist, trk_x
 from gf180 import Cell, new_layout, write
+from lef_from_gds import logic_pins
 from passives import hres_chain, hres_netlist, mom, moscap, moscap_netlist
 from router import Router
 
 NG = 16                        # IO groups of 16 columns (two banks of 8)
+CS_GROUPS = 8                  # groups that level-shift two CS bits each
 PIN_X0, PIN_P = 0.28, 0.56
 
 # vertical plan
@@ -46,22 +48,16 @@ YA0 = 33.00                    # array
 YC0 = 153.86                   # colgrp row (= 0.14 mod 0.28: its grid on the macro grid)
 AX0 = 16.00                    # array / colgrp row x
 RDX = 0.34                     # row-driver column x (tracks land on the pin grid)
-# right of the array (laid out for 8 groups, shifted for NG): first WL feed
-# track (pin grid), right block region (0.28 grid), macro width (x 1.12 um)
-_DX = (NG - 8) * GROUP_W
-WL_X0 = round(PIN_X0 + math.ceil((256.76 + _DX - PIN_X0) / PIN_P - 1e-6) * PIN_P, 2)
-RX0 = round(0.06 + math.ceil((266.06 + _DX - 0.06) / 0.28 - 1e-6) * 0.28, 2)
+AX1 = AX0 + NG * GROUP_W + 2.0  # array right edge (after its closing 2.0 um strap)
+# right of the array: first WL feed track (pin grid), right block region (0.28
+# grid), macro width (x 1.12 um)
+WL_X0 = round(PIN_X0 + math.ceil((AX1 + 5.16 - PIN_X0) / PIN_P - 1e-6) * PIN_P, 2)
+RX0 = round(0.06 + math.ceil((AX1 + 14.46 - 0.06) / 0.28 - 1e-6) * 0.28, 2)
 W = round(math.ceil((RX0 + 54.26) / 1.12 - 1e-6) * 1.12, 2)
 H = 203.84
 
 # ---- netlist pins ---------------------------------------------------------------
-LOGIC_PINS = (
-    [f"WL[{i}]" for i in range(16)] + [f"CGS[{i}]" for i in range(16)]
-    + [f"CS[{i}]" for i in range(16)] + [f"PRG[{i}]" for i in range(NG)]
-    + ["IOGND", "RDEN"] + [f"IREF[{i}]" for i in range(4)] + [f"CLMP[{i}]" for i in range(2)]
-    + [f"SSEL[{i}]" for i in range(4)] + [f"USEL[{i}]" for i in range(4)]
-    + ["DACD", "PEN", "PCLK", "PDIS"] + [f"ATEST[{i}]" for i in range(NG + 1)]
-    + [f"DOUT[{i}]" for i in range(NG)] + ["VCMP"])
+LOGIC_PINS = logic_pins()          # top-edge order: flow/stub/fgflash_core.v
 
 
 def onx(x):
@@ -150,7 +146,7 @@ class Macro:
         label_array(arr, p, info, 16, cols)
         self.ai = info
         self.put(arr, AX0, YA0)
-        self.ax1 = AX0 + info["width"]
+        assert abs(AX0 + info["width"] - AX1) < 1e-6
         self.ya1 = YA0 + info["height"]
         self.instance("Xarray", array_netlist(p, 16, cols, tun="nnnnpppp"),
                       dict({f"CG{r}": f"CG{r}" for r in range(16)}, VSS="VGND",
@@ -160,7 +156,7 @@ class Macro:
         c = self.c
         # VSS bar under the array: source lines and VSS straps end on it
         yb = (YA0 - 1.6, YA0 - 0.6)
-        c.rect("M1", AX0, yb[0], self.ax1, yb[1])
+        c.rect("M1", AX0, yb[0], AX1, yb[1])
         for xs, w in [(x, 0.38) for x in info["sl_x"]] + [(x, 0.6) for x in info["vss_x"]]:
             x = AX0 + xs
             c.rect("M2", x - w / 2, yb[0], x + w / 2, YA0 + 0.2)
@@ -169,11 +165,11 @@ class Macro:
         y1 = self.ya1
         self.straps_top = {"VGND": (y1 - 9.8, y1 - 7.0), "VDPWR": (y1 - 6.4, y1 - 3.6),
                            "VAPWR": (y1 - 3.0, y1 - 0.2)}
-        self.drop_x = {"VGND": (self.ax1 + 0.3, self.ax1 + 0.9),
-                       "VDPWR": (self.ax1 + 1.3, self.ax1 + 1.9),
-                       "VAPWR": (self.ax1 + 2.3, self.ax1 + 2.9)}
+        self.drop_x = {"VGND": (AX1 + 0.3, AX1 + 0.9),
+                       "VDPWR": (AX1 + 1.3, AX1 + 1.9),
+                       "VAPWR": (AX1 + 2.3, AX1 + 2.9)}
         for net, (s0, s1) in self.straps_top.items():
-            box = (14.78, s0, self.ax1 + 2.9, s1)
+            box = (14.78, s0, AX1 + 2.9, s1)
             c.rect("M3", *box)
             self.pin(net, "M3", box)
             self.power_pin(net, box)
@@ -186,20 +182,18 @@ class Macro:
 
     def colgrps(self):
         c = self.c
-        p = self.p
-        self.cg_ports = {}
-        plain = None               # groups 8.. tap the CS lines driven by 0..7
+        self.cg_pads = []          # (net, top landing pad), left to right
+        tap = None                 # groups >= CS_GROUPS tap the CS lines of 0..7
         for k in range(NG):
-            if k < 8:
-                cell, sp = colgrp(self.ly, k, name=f"colgrp{k}")
-            elif plain is None:
-                cell, sp = plain = colgrp(self.ly, None)
-            else:
-                cell, sp = plain
-            # net names inside the group: its 16 column switches are alike, so
-            # without them LVS pairs the cs/csb/BL pins differently per group
-            if k <= 8:
+            if k < CS_GROUPS or tap is None:
+                cell, sp = colgrp(self.ly, k if k < CS_GROUPS else None)
+                # net names inside the group: its 16 column switches are alike,
+                # so without them LVS pairs the cs/csb/BL pins differently per group
                 label_stack(cell)
+                if k >= CS_GROUPS:
+                    tap = cell, sp
+            else:
+                cell, sp = tap
             x = AX0 + k * GROUP_W
             self.put(cell, x, YC0)
             netmap = dict(VSS="VGND", ATB="UA1", PRG=f"PRG[{k}]", AT=f"ATEST[{k}]",
@@ -219,11 +213,11 @@ class Macro:
                 pad = (xc - 0.42, yt + 0.6, xc + 0.42, yt + 1.2)
                 c.rect("M2", *pad)
                 self.pin(netmap[net], "M2", pad)
-            if k == NG - 1:
-                self.cg_cell = cell
+                self.cg_pads.append((netmap[net], pad))
+        self.cg_cell = cell
         self.yc1 = YC0 + self.cg_cell.info["h"]
         xr = AX0 + NG * GROUP_W
-        self.keepout.append((AX0, YA0, self.ax1, self.yc1))      # array + colgrp row
+        self.keepout.append((AX0, YA0, AX1, self.yc1))      # array + colgrp row
         # bit lines: array top -> colgrp bottom port (ports sit on the colgrp's
         # routing grid, up to 0.14 off the bit line: jog half way)
         yj = (self.ya1 + YC0) / 2
@@ -239,10 +233,10 @@ class Macro:
             for layer, b in self.cg_cell.info["ports"][net]:
                 if layer == "M3" and b[2] >= GROUP_W - 1e-6:
                     y0, y1 = YC0 + b[1], YC0 + b[3]
-                    stub = (xr - 0.5, y0, self.ax1 + 4.5, y1)
+                    stub = (xr - 0.5, y0, AX1 + 4.5, y1)
                     c.rect("M3", *stub)
                     self.pin("UA1" if net == "ATB" else net, "M3",
-                             (self.ax1 + 3.4, y0, self.ax1 + 4.5, y1))
+                             (AX1 + 3.4, y0, AX1 + 4.5, y1))
         # rails -> power drops (M1 extensions + V1)
         for net, dnet in (("VSS", "VGND"), ("VAPWR", "VAPWR"), ("VDPWR", "VDPWR")):
             d0, d1 = self.drop_x[dnet]
@@ -265,23 +259,21 @@ class Macro:
         p = self.p
         cg_y = (p.cg_c0 + p.cg_c1) / 2
         for r in range(16):
-            cell = row_driver2(self.ly, r)
+            cell = row_driver(self.ly, r)
             axis = YA0 + p.py + (r // 2) * 2 * p.py
             self.put(cell, RDX, axis, mirror=(r % 2 == 0))
-            self.instance(f"Xrd{r}", row_driver2_netlist(r),
+            self.instance(f"Xrd{r}", row_driver_netlist(r),
                           {f"CGS{r}": f"CGS[{r}]", "CG": f"CG{r}", "VSS": "VGND",
                            "VSSN": "VGND"})
             y = axis + cg_y if r % 2 else axis - cg_y
             c.rect("M1", RDX + RD_W - 0.3, y - 0.17, AX0 + 0.4, y + 0.17)
         self.keepout.append((RDX, YA0, RDX + RD_W, self.ya1))
-        tx = {n: RDX + 0.50 + 0.56 * k for k, n in enumerate(RD_TRACKS)}
-        self.rd_tx = tx
         for r in range(16):                       # CGS feed tracks up to the pins
-            x = tx[f"CGS{r}"]
+            x = RDX + trk_x(f"CGS{r}")
             c.rect("M3", x - 0.14, self.ya1 - 0.1, x + 0.14, H - 0.2)
             self.top_pin(f"CGS[{r}]", x, via=True)
         for net in ("VS", "VU", "VDPWR", "VAPWR", "VSS"):   # stubs below the column
-            x = tx[net]
+            x = RDX + trk_x(net)
             box = (x - 0.14, YA0 - 2.8, x + 0.14, YA0 + 0.1)
             c.rect("M3", *box)
             self.pin("VGND" if net == "VSS" else net, "M3", box)
@@ -289,7 +281,7 @@ class Macro:
     def right_side(self):
         """VEE bus (EG lines) and the WL feed tracks."""
         c = self.c
-        x1 = self.ax1
+        x1 = AX1
         vx = (x1 + 3.4, x1 + 4.6)
         c.rect("M2", vx[0], YA0 - 2.8, vx[1], self.ya1 - 0.4)
         self.pin("VEE", "M2", (vx[0], YA0 - 2.8, vx[1], YA0 - 1.0))
@@ -301,9 +293,8 @@ class Macro:
             y = YA0 + ry["wl"]
             x = WL_X0 + 0.56 * r
             c.rect("M1", x1 - 0.2, y - 0.17, x + 0.19, y + 0.17)
-            c.rect_c("V1", x, y, 0.26, 0.26)
-            c.rect_c("M2", x, y, 0.38, 0.38)
-            c.rect_c("V2", x, y, 0.26, 0.26)
+            c.via1(x, y, m1=False)
+            c.via2(x, y, m2=False, m3=False)
             c.rect("M3", x - 0.14, y - 0.19, x + 0.14, H - 0.2)
             self.top_pin(f"WL[{r}]", x, via=True)
 
@@ -323,13 +314,12 @@ class Macro:
     def band(self):
         c = self.c
         # VCG source select (inputs on the right edge, analog nets on top)
-        self.stack_block("Xvcg", vcgsel_band, 0.34, YB0 + 0.14,
+        self.stack_block("Xvcg", vcgsel, 0.34, YB0 + 0.14,
                          dict({ch[0]: ch[0][:-1] + f"[{ch[0][-1]}]" for ch in VCG_CH},
                               ATEST8=f"ATEST[{NG}]", ATB="UA1"))
         # VEE/4 divider: 20 x 166.78 um strips = 10 Mohm, tap after 15 strips
         div = hres_chain(self.ly, "rdiv", 20, 166.78, taps=(15,))
         dx = 23.52
-        self.put(div, dx, YB0)
         self.passive("Xdiv", div, dx, YB0, hres_netlist("rdiv", 20, 166.78, taps=(15,)),
                      dict(A="VEE", T15="VDIV", B="VGND", VSS="VGND"))
         # power straps over the divider
@@ -346,15 +336,15 @@ class Macro:
         rdac = hres_chain(self.ly, "rdac", 20, 16.70)
         sp = hres_netlist("rdac", 20, 16.70)
         for k, (rx, a, b) in enumerate(((200.48, "DACY", "DACN1"), (220.08, "DACN1", "VDAC"))):
-            self.put(rdac, rx, YB0)
             self.passive(f"Xrdac{k}", rdac, rx, YB0, sp, dict(A=a, B=b, VSS="VGND"))
         cap = moscap(self.ly, "mcap", 24.0, 8.44)
         sp = moscap_netlist("mcap", 24.0, 8.44)
         for k, (cx, g) in enumerate(((240.24, "DACN1"), (260.68, "VDAC"))):
-            self.put(cap, cx, YB0 + 0.04)
             self.passive(f"Xcdac{k}", cap, cx, YB0 + 0.04, sp, dict(G=g, VSS="VGND"))
 
     def passive(self, iname, cell, x, y, sp, netmap):
+        """Place a passive cell; its ports become router pins (VSS -> VGND)."""
+        self.put(cell, x, y)
         for net, (layer, b) in cell.info["ports"].items():
             n = netmap.get(net, net)
             if n == "VGND" and net == "VSS":
@@ -372,13 +362,11 @@ class Macro:
         # clamp chain VDPWR - VCLAMP - VA - VB - VC (30k units) and Rb (400k)
         rcl = hres_chain(self.ly, "rclamp", 18, 10.0, taps=(10, 11, 13))
         x = RX0 + b.info["w"] + 1.4
-        self.put(rcl, x, yt - rcl.info["h"])
         self.passive("Xrcl", rcl, x, yt - rcl.info["h"],
                      hres_netlist("rclamp", 18, 10.0, taps=(10, 11, 13)),
                      dict(A="VDPWR", T10="VCLAMP", T11="VA", T13="VB", B="VC", VSS="VGND"))
         y = gy(yt - 24.36) - 3.0
         rb = hres_chain(self.ly, "rbias", 10, 13.4)
-        self.put(rb, RX0 - 0.06, y - rb.info["h"])
         self.passive("Xrb", rb, RX0 - 0.06, y - rb.info["h"], hres_netlist("rbias", 10, 13.4),
                      dict(A="VDPWR", B="VBN", VSS="VGND"))
         y = gy(y - rb.info["h"] - 2.0 - 16.24)
@@ -416,11 +404,8 @@ class Macro:
             used.add(x)
             return x
         # colgrp pins right above their landing pads
-        for k in range(NG):
-            cs = [f"CS[{2 * k}]", f"CS[{2 * k + 1}]"] if k < 8 else []
-            for net in [f"PRG[{k}]", f"ATEST[{k}]"] + cs + [f"DOUT[{k}]"]:
-                pad = [b for l, b in self.nets[net] if l == "M2"][0]
-                self.top_pin(net, free((pad[0] + pad[2]) / 2))
+        for net, pad in self.cg_pads:
+            self.top_pin(net, free((pad[0] + pad[2]) / 2))
         x = RX0 + 0.5
         for net in (["RDEN", "IOGND"] + [f"IREF[{i}]" for i in range(4)]
                     + [f"CLMP[{i}]" for i in range(2)] + ["PEN", "PCLK", "VCMP", "DACD", "PDIS"]
@@ -449,14 +434,12 @@ class Macro:
         rt.route_all(nets, order, tries=int(os.environ.get("MACRO_TRIES", "8")),
                      log=lambda m: print(m, flush=True))
         rt.commit()
-        self.rt = rt
 
     # ---- outputs -------------------------------------------------------------------
     def labels(self):
         for name, v in self.pins.items():
             for layer, b in (v if isinstance(v, list) else [v]):
-                self.c.rect(layer + "_LBL", *b)
-                self.c.label(layer + "_LBL", name, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+                self.c.pin_label(layer, name, b)
 
     def netlist(self):
         ports = LOGIC_PINS + ["UA0", "UA1", "VDPWR", "VAPWR", "VGND"]
@@ -475,25 +458,6 @@ def rails_of(cell, net):
             if l == "M1" and b[0] <= 1e-6 and b[2] >= w - 1e-6]
 
 
-def vcgsel_band(ly, name="vcgsel"):
-    """vcgsel with its digital inputs on the right edge and the analog nets on
-    top (it sits in the bottom-left corner of the band)."""
-    import blocks
-    orig = blocks.build
-
-    def build(ly_, name_, tiers, ports, **kw):
-        ports = {n: ("M2", "r", 1.62 + 2.24 * i) for i, n in
-                 enumerate([ch[0] for ch in VCG_CH] + ["VDPWR"])}
-        ports.update({n: ("M2", "t", None) for n in ("VS", "VU", "ATB", "VDAC", "UA0")})
-        ports["UA0"] = ("M2", "t", None)
-        return orig(ly_, name_, tiers, ports, **kw)
-    blocks.build = build
-    try:
-        return blocks.vcgsel(ly, name)
-    finally:
-        blocks.build = orig
-
-
 def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
@@ -508,9 +472,7 @@ def main():
     if "--no-check" not in sys.argv:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
         import drc
-        import lvs
-        drc.run(gds, "fgflash_core", quiet=False)
-        lvs.run(gds, sp, "fgflash_core")
+        drc.check(gds, sp, "fgflash_core")
 
 
 if __name__ == "__main__":

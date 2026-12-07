@@ -34,7 +34,8 @@ def spice_cards(path):
 
 
 def read_spice(top, paths):
-    """-> ({cell: [pins]}, top ports, {inst: (cell, {pin: net})})"""
+    """-> (top ports, {inst: (cell, {pin: net})}) of subckt `top`; the cell
+    subckts (for the pin order) may be in any of the files."""
     pins, ports, insts = {}, [], {}
     cur = None
     for path in paths:
@@ -220,9 +221,6 @@ def main():
             errors.append(f"net of {t[0]}/{t[1]}: layout also has {extra}, "
                           f"netlist also has {missing}")
 
-    lport_terms = defaultdict(set)
-    for t, n in lterm.items():
-        lport_terms[n].add(t)
     for p in sorted(set(lports) | set(sports)):
         if p not in lports or p not in sports:
             errors.append(f"port {p} only in {'layout' if p in lports else 'netlist'}")
