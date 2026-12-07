@@ -287,12 +287,14 @@ class Router:
             t.clear()
         self.routes = {}
 
-    def route_all(self, netpins, order=None, tries=30):
-        """Route {net: pins}; on failure move the failing net to the front and
-        retry from scratch. Returns the order that worked."""
+    def route_all(self, netpins, order=None, tries=60, seed=1):
+        """Route {net: pins}. On failure, move the failing net to the front and
+        retry from scratch; after `tries`//2 such attempts, shuffle randomly."""
+        import random
+        rnd = random.Random(seed)
         order = list(order or netpins)
         last = None
-        for _ in range(tries):
+        for k in range(tries):
             self.reset()
             try:
                 for net in order:
@@ -301,8 +303,13 @@ class Router:
             except RouteError as e:
                 last = e
                 bad = str(e).split(":")[0]
-                order.remove(bad)
-                order.insert(0, bad)
+                if k < tries // 2:
+                    order.remove(bad)
+                    order.insert(0, bad)
+                else:
+                    rnd.shuffle(order)
+                    order.remove(bad)
+                    order.insert(0, bad)
         raise RouteError(f"gave up after {tries} orders: {last}")
 
     # ---- output ----------------------------------------------------------------
