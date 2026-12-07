@@ -38,7 +38,7 @@ a pulse-density DAC with a two-pole RC filter (0..5 V), the erase pump with
 its 10 Mohm VEE/4 divider and comparator, and the sense bias. VAPWR (5 V)
 supplies the high-voltage switches, the DAC and the pump input.
 
-**Controller** (standard cells, about 22k um^2): I2C slave at 7-bit address
+**Controller** (standard cells, about 24k um^2): I2C slave at 7-bit address
 **0x20**, register file, and a sequencer for READ, PROGRAM (with verify and
 retries), ERASE_ROW / ERASE_SECTOR / ERASE_CHIP and two manual modes that
 apply any combination of the macro's controls. Full reference:

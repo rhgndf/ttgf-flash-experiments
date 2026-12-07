@@ -330,12 +330,12 @@ GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
 
 | Block | Storage | Area (um^2) |
 |-------|---------|-------------|
-| `fgflash_i2c` | 32 FF | 4,768 |
-| `fgflash_seq` | 52 FF | 9,512 |
-| `fgflash_drv` | 14 FF | 3,591 |
+| `fgflash_i2c` | 32 FF | 4,797 |
+| `fgflash_seq` | 52 FF | 9,474 |
+| `fgflash_drv` (incl. row / column / CG decode, bank steering) | 14 FF | 5,587 |
 | `fgflash_regs`: write decode, read mux, configuration registers (`fgflash_lreg`) | 78 latches | 4,882 |
-| sum of the blocks | | 22,753 |
-| **flattened `fgflash_ctrl`** | 98 FF + 78 latches | **22,237** |
+| sum of the blocks | | 24,740 |
+| **flattened `fgflash_ctrl`** | 98 FF + 78 latches | **24,334** |
 
 The first version was 44.2k um^2.
 

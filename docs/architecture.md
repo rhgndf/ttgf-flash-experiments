@@ -12,7 +12,7 @@ One analog hard macro `fgflash_core` (554.40 x 203.84 um, 512 bytes) sits
 in the bottom-left corner as `u_core` at (4.48, 5.04), its UA0/UA1 pins right
 above ua[0]/ua[1]. Its 16 IO groups form two banks of 8 (one byte each) that
 share the 16 rows; the BANK register picks the IO groups that PRG, ATEST and
-DOUT act on. The synthesized controller (about 22k um^2 after synthesis) uses
+DOUT act on. The synthesized controller (about 24k um^2 after synthesis) uses
 the rows above the macro and the ~130 um wide region to its right. The design
 first targeted a 1x2 tile, but only ~37k um^2 of rows remain there above a
 256-byte macro, too little to place and route the controller. Two separate
