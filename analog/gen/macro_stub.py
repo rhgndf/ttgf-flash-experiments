@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Placeholder fgflash_core hard macro (GDS + LEF) for the top-level flow.
 
-usage: macro_stub.py [--width 300] [--height 175] [--out analog/build]
+usage: macro_stub.py [--width 554.4] [--height 203.84] [--out analog/build]
 
 Draws only what the top level sees of the real macro, following the pin
 convention the hardening flow expects (see flow/README.md):
 
   * PR_bndry (0/0) from (0, 0) to (W, H)
-  * 94 logic pins on Metal2 at the TOP edge: 0.28 x 1.0 um, on the 0.56 um
+  * 118 logic pins on Metal2 at the TOP edge: 0.28 x 1.0 um, on the 0.56 um
     routing grid (x = 0.28 + k*0.56), pitch --pin-pitch, in blackbox order
   * UA0 / UA1 on Metal3 at the BOTTOM edge, 3.0 x 1.5 um, centred at
-    --ua0-x / --ua1-x (defaults sit right above ua[0]/ua[1] of the
-    1x2 pgvaa template when the macro is placed at x = 14.56 um)
+    --ua0-x / --ua1-x (defaults sit right above ua[0]/ua[1] when the macro
+    is placed at x = 4.48 um, as for the real macro)
   * VGND / VDPWR / VAPWR: horizontal Metal3 straps spanning the macro width,
     one set near the bottom and one near the top edge; the top-level Metal4
     stripes cross them and drop Via3 arrays
@@ -38,15 +38,15 @@ LOGIC_PINS = (
     [f"WL[{i}]" for i in range(16)]
     + [f"CGS[{i}]" for i in range(16)]
     + [f"CS[{i}]" for i in range(16)]
-    + [f"PRG[{i}]" for i in range(8)]
+    + [f"PRG[{i}]" for i in range(16)]
     + ["IOGND", "RDEN"]
     + [f"IREF[{i}]" for i in range(4)]
     + [f"CLMP[{i}]" for i in range(2)]
     + [f"SSEL[{i}]" for i in range(4)]
     + [f"USEL[{i}]" for i in range(4)]
     + ["DACD", "PEN", "PCLK", "PDIS"]
-    + [f"ATEST[{i}]" for i in range(9)]
-    + [f"DOUT[{i}]" for i in range(8)]
+    + [f"ATEST[{i}]" for i in range(17)]
+    + [f"DOUT[{i}]" for i in range(16)]
     + ["VCMP"]
 )
 
@@ -95,11 +95,11 @@ def build(w, h, pin_pitch, ua0_x, ua1_x, strap_w):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--width", type=float, default=300.0)
-    ap.add_argument("--height", type=float, default=175.0)
+    ap.add_argument("--width", type=float, default=554.4)
+    ap.add_argument("--height", type=float, default=203.84)
     ap.add_argument("--pin-pitch", type=float, default=2.24)
-    ap.add_argument("--ua0-x", type=float, default=294.84, help="UA0 centre, macro coords")
-    ap.add_argument("--ua1-x", type=float, default=251.16, help="UA1 centre, macro coords")
+    ap.add_argument("--ua0-x", type=float, default=304.92, help="UA0 centre, macro coords")
+    ap.add_argument("--ua1-x", type=float, default=261.24, help="UA1 centre, macro coords")
     ap.add_argument("--strap-width", type=float, default=5.0)
     ap.add_argument("--out", default=os.path.join(REPO, "analog", "build"))
     a = ap.parse_args()

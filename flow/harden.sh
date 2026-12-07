@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Harden tt_um_rhgndf_fgflash: two instances of the analog macro fgflash_core
-# (banks u_core0, u_core1) + synthesized logic,
-# TT GF180 analog 2x2 tile with VAPWR. See flow/README.md.
+# Harden tt_um_rhgndf_fgflash: analog macro fgflash_core (instance u_core) +
+# synthesized logic, TT GF180 analog 2x2 tile with VAPWR. See flow/README.md.
 #
 # usage: flow/harden.sh [options]
 #   --rtl stub|src     RTL to harden (default: stub, or $RTL)
@@ -23,15 +22,14 @@
 #   -- ARGS            extra arguments for librelane (e.g. -- --to OpenROAD.GeneratePDN)
 #
 # environment: PDK_ROOT (default from analog/env.sh), PYTHON (default python3,
-# must have librelane 3.0.x + klayout), MACRO_X / MACRO1_X / MACRO_Y (origins
-# of u_core0 / u_core1, um).
+# must have librelane 3.0.x + klayout), MACRO_X / MACRO_Y (macro origin, um).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FLOW=$REPO/flow
 TOP=tt_um_rhgndf_fgflash
 MACRO_NAME=fgflash_core
-MACRO_INSTS=(u_core0 u_core1)
+MACRO_INST=u_core
 
 RTL=${RTL:-stub}
 MACRO=${MACRO:-stub}
@@ -122,24 +120,18 @@ esac
 # the LEF is always re-derived from the GDS, so the two can never disagree
 "$PYTHON" "$REPO/analog/gen/lef_from_gds.py" "$MACRO_GDS" -c $MACRO_NAME -v "$MACRO_BB" -o "$MACRO_LEF"
 
-# placement (0.56 um grid, both at the bottom of the tile):
-#   u_core0: where it would be centred in a 1x2 tile; ua[0]/ua[1] (die x 309.40 /
-#     265.72) are at the same place in the 1x2 and 2x2 templates, and the macro's
-#     UA0/UA1 pins are drawn right above them for this offset (x 4.48 for the
-#     320.32 um wide macro).
-#   u_core1: mirrored (FN), flush with the right core edge, so its UA pins face
-#     the ua pads and no row sliver is left on the right.
+# placement: bottom left of the tile, x 4.48 (0.56 um grid): the macro's
+# UA0/UA1 pins are drawn for this offset, right above ua[0]/ua[1] (die x
+# 309.40 / 265.72).
 read -r MW MH < <("$PYTHON" - "$MACRO_LEF" <<'EOF'
 import re, sys
 m = re.search(r"SIZE\s+(\S+)\s+BY\s+(\S+)", open(sys.argv[1]).read())
 print(m.group(1), m.group(2))
 EOF
 )
-MACRO_X=${MACRO_X:-$("$PYTHON" -c "print(round(round((328.72-$MW)/2/0.56)*0.56, 2))")}
-MACRO1_X=${MACRO1_X:-$("$PYTHON" -c "import math; print(round(math.floor((693.28-3.36-$MW)/0.56)*0.56, 2))")}
+MACRO_X=${MACRO_X:-4.48}
 MACRO_Y=${MACRO_Y:-5.04}
-echo "macro $MACRO_NAME ${MW}x${MH} um: ${MACRO_INSTS[0]} at ($MACRO_X, $MACRO_Y) N," \
-     "${MACRO_INSTS[1]} at ($MACRO1_X, $MACRO_Y) FN"
+echo "macro $MACRO_NAME ${MW}x${MH} um: $MACRO_INST at ($MACRO_X, $MACRO_Y)"
 
 # ---- RTL ----------------------------------------------------------------------
 case $RTL in
@@ -167,29 +159,24 @@ echo "RTL ($RTL): ${SOURCES[*]}"
 # config = flow/config.json + sources + macro (dir:: paths stay relative to flow/)
 mkdir -p "$FLOW/runs"
 RUN_CONFIG=$FLOW/runs/$TAG.config.json
-"$PYTHON" - "$FLOW/config.json" "$RUN_CONFIG" "$MACRO_NAME" "$MACRO_GDS" \
-  "$MACRO_LEF" "$MACRO_BB" "$MACRO_X" "$MACRO1_X" "$MACRO_Y" "$MW" "$MH" \
-  "${MACRO_INSTS[*]}" "${SOURCES[@]}" <<'EOF'
+"$PYTHON" - "$FLOW/config.json" "$RUN_CONFIG" "$MACRO_NAME" "$MACRO_INST" "$MACRO_GDS" \
+  "$MACRO_LEF" "$MACRO_BB" "$MACRO_X" "$MACRO_Y" "$MW" "$MH" "${SOURCES[@]}" <<'EOF'
 import json, sys
-src, dst, name, gds, lef, vh, x0, x1, y, mw, mh, insts, *sources = sys.argv[1:]
-x0, x1, y, mw, mh = map(float, (x0, x1, y, mw, mh))
-places = list(zip(insts.split(), ((x0, "N"), (x1, "FN"))))
+src, dst, name, inst, gds, lef, vh, x, y, mw, mh, *sources = sys.argv[1:]
+x, y, mw, mh = map(float, (x, y, mw, mh))
 cfg = json.load(open(src))
 cfg["VERILOG_FILES"] = sources
-cfg["MACROS"] = {name: {"gds": [gds], "lef": [lef], "vh": [vh], "instances": {
-    inst: {"location": [x, y], "orientation": o} for inst, (x, o) in places}}}
-# no signal routing on Metal4 over the analog macros (the PDN stripes still cross them)
-cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, round(x + mw, 3), round(y + mh, 3)]
-                               for _, (x, _o) in places]
-# Rows between the macros and the core edges: a sliver narrower than 20 um
-# holds no stripe pair, so pdngen would add short "channel repair" stripes
-# there, which end up as power pins that do not span the tile height
-# (precheck failure). Widen the macro halo so such slivers get no rows at all.
+cfg["MACROS"] = {name: {"gds": [gds], "lef": [lef], "vh": [vh],
+                        "instances": {inst: {"location": [x, y], "orientation": "N"}}}}
+# no signal routing on Metal4 over the analog macro (the PDN stripes still cross it)
+cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, round(x + mw, 3), round(y + mh, 3)]]
+# Rows left/right of the macro: a sliver narrower than 20 um holds no stripe
+# pair, so pdngen would add short "channel repair" stripes there, which end up
+# as power pins that do not span the tile height (precheck failure). Widen the
+# macro halo so such slivers get no rows at all.
 core_x0, core_x1 = 3.36, cfg["DIE_AREA"][2] - 3.36
 hx = cfg.get("FP_MACRO_HORIZONTAL_HALO", 5)
-edges = sorted(x for _, (x, _o) in places)
-for gap in [edges[0] - core_x0, core_x1 - (edges[-1] + mw)] + \
-           [b - (a + mw) for a, b in zip(edges, edges[1:])]:
+for gap in (x - core_x0, core_x1 - (x + mw)):
     if 0 < gap < 20:
         hx = max(hx, round(gap + 0.6, 2))
 cfg["FP_MACRO_HORIZONTAL_HALO"] = hx

@@ -2,19 +2,16 @@
  * Copyright (c) 2026 rhgndf
  * SPDX-License-Identifier: Apache-2.0
  *
- * fgflash_ctrl -- digital controller for two fgflash_core floating-gate
- * flash macros (banks of 16 rows x 128 columns = 256 bytes each; BANK picks
- * the one that is driven).  docs/registers.md is the bit-exact register /
+ * fgflash_ctrl -- digital controller for the fgflash_core floating-gate
+ * flash macro (16 rows x 256 columns = 512 bytes in two banks of 8 IO groups;
+ * BANK picks the IO groups a byte uses, the rows are shared).  docs/registers.md is the bit-exact register /
  * command reference, docs/architecture.md describes the macro and the bias
  * table.
  *
  *   fgflash_i2c   I2C slave (0x20), register pointer, clock stretching
  *   fgflash_regs  configuration + manual registers (latches), read mux
  *   fgflash_seq   command FSM, timer, ADDR / BANK / DATA / PULSES
- *   fgflash_drv   macro drive, break-before-make, pulse-density DAC, pump
- *
- * The macro drive leaves encoded (ADDR, WL / CS on, CG mode, ATEST select);
- * fgflash_bank, one per macro in project.v, decodes it next to the macro.
+ *   fgflash_drv   macro pin drive, break-before-make, pulse-density DAC, pump
  */
 `default_nettype none
 
@@ -29,15 +26,11 @@ module fgflash_ctrl (
     // misc pins
     output wire        busy,     // INT / BUSY
     output wire [7:0]  dbg,      // live status bus
-    // macro drive for the bank selected by BANK (see fgflash_bank)
-    output wire        bank,
-    output wire [7:0]  addr,     // row = [7:4], column = [3:0]
-    output wire        wl_on,
-    output wire        cs_on,
-    output wire        c_row,
-    output wire        c_sec,
-    output wire        c_all,
-    output wire [7:0]  prg,
+    // fgflash_core
+    output wire [15:0] wl,
+    output wire [15:0] cgs,
+    output wire [15:0] cs,
+    output wire [15:0] prg,
     output wire        iognd,
     output wire        rden,
     output wire [3:0]  iref,
@@ -47,9 +40,9 @@ module fgflash_ctrl (
     output wire        dacd,
     output wire        pen,
     output wire        pclk,
-    output wire        at_on,
-    output wire [3:0]  at_sel,
-    input  wire [7:0]  dout,
+    output wire        pdis,
+    output wire [16:0] atest,
+    input  wire [15:0] dout,
     input  wire        vcmp
 );
 
@@ -89,8 +82,9 @@ module fgflash_ctrl (
   wire [3:0] st;
   wire [2:0] op;
   wire [3:0] pulses;
-  wire [7:0] data;
-  wire       err, idle, vcmp_q;
+  wire [7:0] addr, data;
+  wire       bank, err, idle, vcmp_q, wl_on;
+  wire [7:0] dout_b = bank ? dout[15:8] : dout[7:0];   // the selected bank's IO
   wire [7:0] status = {3'b000, pen, vcmp_q, 1'b0, err, busy};
 
   fgflash_regs regs (
@@ -103,7 +97,7 @@ module fgflash_ctrl (
       .bank   (bank),
       .data   (data),
       .pulses (pulses),
-      .dout   (dout),
+      .dout   (dout_b),
       .rdata  (rdata),
       .w_cmd  (w_cmd),
       .w_addr (w_addr),
@@ -147,7 +141,7 @@ module fgflash_ctrl (
       .vfy        (mode[0]),
       .npulse     (mode[4:1]),
       .man_ctl    (man_ctl[3:0]),
-      .dout       (dout),
+      .dout       (dout_b),
       .vcmp_q     (vcmp_q),
       .bbm_idle   (bbm_idle),
       .st         (st),
@@ -184,6 +178,8 @@ module fgflash_ctrl (
       .op_read (op_read),
       .e_sec   (e_sec),
       .e_chip  (e_chip),
+      .bank    (bank),
+      .addr    (addr),
       .data    (data),
       .o_prg   (o_prg),
       .o_pen   (o_pen),
@@ -195,28 +191,27 @@ module fgflash_ctrl (
       .vvfy    (vvfy),
       .vprog   (vprog),
       .verase  (verase),
-      .pdiv    (misc[5:4]),
+      .misc    (misc),
       .man_ctl (man_ctl),
       .man_src (man_src),
-      .cs_on   (cs_on),
-      .c_row   (c_row),
-      .c_sec   (c_sec),
-      .c_all   (c_all),
+      .wl      (wl),
+      .cgs     (cgs),
+      .cs      (cs),
       .prg     (prg),
       .iognd   (iognd),
       .ssel    (ssel),
       .usel    (usel),
       .dacd    (dacd),
       .pclk    (pclk),
-      .at_on   (at_on),
+      .atest   (atest),
       .vcmp    (vcmp)
   );
 
   assign rden = o_rden;
   assign pen  = o_pen;
+  assign pdis = ~o_pen;
   assign iref = sense[3:0];
   assign clmp = sense[5:4];
-  assign at_sel = misc[3:0];
 
   // live status on uo_out
   assign dbg = {busy, err, vcmp_q, pen, rden, |prg, wl_on, dacd};

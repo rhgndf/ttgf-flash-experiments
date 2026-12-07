@@ -100,11 +100,13 @@ def row_driver(ly, name="rowdrv"):
     return c
 
 
-def row_driver_netlist(name="rowdrv"):
+def row_driver_netlist(name="rowdrv", cgs="CGS"):
+    """VSSN: source of the input NMOS, tied to VSS only in the parent (the cell
+    has no substrate tap, so its bulk VSS and VSSN are separate nets in it)."""
     m = "nfet_05v0", "pfet_05v0"
-    return f""".SUBCKT {name} CGS VDPWR VS VU CG VSS VAPWR
-MMN2 O VDPWR CGS VSS {m[0]} W=1.5u L=0.6u
-MMN1 OB CGS VSS VSS {m[0]} W=1.5u L=0.6u
+    return f""".SUBCKT {name} {cgs} VDPWR VS VU CG VSS VAPWR VSSN
+MMN2 O VDPWR {cgs} VSS {m[0]} W=1.5u L=0.6u
+MMN1 OB {cgs} VSSN VSS {m[0]} W=1.5u L=0.6u
 MMP1 O OB VAPWR VAPWR {m[1]} W=0.5u L=0.6u
 MMP2 OB O VAPWR VAPWR {m[1]} W=0.5u L=0.6u
 MTN1 VS O CG VSS {m[0]} W=1.5u L=0.6u
@@ -186,9 +188,7 @@ def row_driver2(ly, row, name=None, cg_y=None):
 
 
 def row_driver2_netlist(row, name=None):
-    s = row_driver_netlist(name or f"rowdrv_r{row}")
-    return s.replace("CGS VDPWR VS VU CG VSS VAPWR", f"CGS{row} VDPWR VS VU CG VSS VAPWR").replace(
-        " CGS VSS", f" CGS{row} VSS").replace(" VDPWR CGS ", f" VDPWR CGS{row} ")
+    return row_driver_netlist(name or f"rowdrv_r{row}", f"CGS{row}")
 
 
 def label_ports(c, ports, extra=()):

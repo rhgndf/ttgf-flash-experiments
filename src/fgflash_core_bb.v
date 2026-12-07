@@ -25,7 +25,7 @@ module fgflash_core (
     input  wire [15:0] WL,     // word line per row, at most one high in read/program
     input  wire [15:0] CGS,    // 1: row CG = VCG_SEL bus, 0: VCG_UNSEL bus
     input  wire [15:0] CS,     // column select in each IO group (one-hot)
-    input  wire [7:0]  PRG,    // IO line i to VAPWR (program drain)
+    input  wire [15:0] PRG,    // IO line i to VAPWR (program drain)
     input  wire        IOGND,  // pull all IO lines to GND
     input  wire        RDEN,   // sense amp enable
     input  wire [3:0]  IREF,   // sense reference current code
@@ -36,8 +36,8 @@ module fgflash_core (
     input  wire        PEN,    // pump enable
     input  wire        PCLK,   // pump clock
     input  wire        PDIS,   // discharge VEE
-    input  wire [8:0]  ATEST,  // analog test bus: [7:0] IO line i, [8] VDAC
-    output wire [7:0]  DOUT,   // sense amp outputs, 1 = erased (conducting)
+    input  wire [16:0] ATEST,  // analog test bus: [15:0] IO line i, [16] VDAC
+    output wire [15:0] DOUT,   // sense amp outputs, 1 = erased (conducting)
     output wire        VCMP,   // continuous comparator: 1 = VEE/4 > VDAC
     inout  wire        UA0,    // external CG force
     inout  wire        UA1     // analog test bus

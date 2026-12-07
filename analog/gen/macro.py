@@ -1,11 +1,13 @@
 """fgflash_core: the analog hard macro (flash array + periphery).
 
-Floorplan (macro coordinates, um; W x H = 320.32 x 203.84):
+Floorplan (macro coordinates, um; W x H = 554.40 x 203.84):
 
-    top edge   94 logic pins (Metal2, x = 0.28 + 0.56 k)
-    y 153.86   column periphery: 8 x colgrp (one per IO group), feed-through
-               buses RDEN/VCLAMP/VBP/IOGND/ATB leave on the right
-    y 33.00    flash array 16 x 128 (fg_array), VSS bar below it
+    top edge   118 logic pins (Metal2, x = 0.28 + 0.56 k)
+    y 153.86   column periphery: 16 x colgrp (one per IO group; groups k and
+               k+8 both level-shift CS[2k], CS[2k+1] onto the shared CS
+               lines), feed-through buses RDEN/VCLAMP/VBP/IOGND/ATB leave on
+               the right
+    y 33.00    flash array 16 x 256 (fg_array), VSS bar below it
     y 1.68     bottom band: VCG source select, VEE/4 divider, DAC (level
                shifter, 2 x (1 Mohm + 1 pF))
     left       row-driver column (16 x rowdrv_r<r>) carrying 21 M3 feed tracks
@@ -22,6 +24,7 @@ is not wired by construction is connected by the grid router.
 usage: python3 macro.py OUTDIR [--no-check]
 writes OUTDIR/fgflash_core.gds and .spice, then runs DRC and LVS.
 """
+import math
 import os
 import sys
 
@@ -34,7 +37,7 @@ from gf180 import Cell, new_layout, write
 from passives import hres_chain, hres_netlist, mom, moscap, moscap_netlist
 from router import Router
 
-W, H = 320.32, 203.84
+NG = 16                        # IO groups of 16 columns (two banks of 8)
 PIN_X0, PIN_P = 0.28, 0.56
 
 # vertical plan
@@ -43,17 +46,22 @@ YA0 = 33.00                    # array
 YC0 = 153.86                   # colgrp row (= 0.14 mod 0.28: its grid on the macro grid)
 AX0 = 16.00                    # array / colgrp row x
 RDX = 0.34                     # row-driver column x (tracks land on the pin grid)
-WL_X0 = 256.76                 # first WL feed track
-RX0 = 266.06                   # right block region
+# right of the array (laid out for 8 groups, shifted for NG): first WL feed
+# track (pin grid), right block region (0.28 grid), macro width (x 1.12 um)
+_DX = (NG - 8) * GROUP_W
+WL_X0 = round(PIN_X0 + math.ceil((256.76 + _DX - PIN_X0) / PIN_P - 1e-6) * PIN_P, 2)
+RX0 = round(0.06 + math.ceil((266.06 + _DX - 0.06) / 0.28 - 1e-6) * 0.28, 2)
+W = round(math.ceil((RX0 + 54.26) / 1.12 - 1e-6) * 1.12, 2)
+H = 203.84
 
 # ---- netlist pins ---------------------------------------------------------------
 LOGIC_PINS = (
     [f"WL[{i}]" for i in range(16)] + [f"CGS[{i}]" for i in range(16)]
-    + [f"CS[{i}]" for i in range(16)] + [f"PRG[{i}]" for i in range(8)]
+    + [f"CS[{i}]" for i in range(16)] + [f"PRG[{i}]" for i in range(NG)]
     + ["IOGND", "RDEN"] + [f"IREF[{i}]" for i in range(4)] + [f"CLMP[{i}]" for i in range(2)]
     + [f"SSEL[{i}]" for i in range(4)] + [f"USEL[{i}]" for i in range(4)]
-    + ["DACD", "PEN", "PCLK", "PDIS"] + [f"ATEST[{i}]" for i in range(9)]
-    + [f"DOUT[{i}]" for i in range(8)] + ["VCMP"])
+    + ["DACD", "PEN", "PCLK", "PDIS"] + [f"ATEST[{i}]" for i in range(NG + 1)]
+    + [f"DOUT[{i}]" for i in range(NG)] + ["VCMP"])
 
 
 def onx(x):
@@ -135,18 +143,19 @@ class Macro:
     def array(self):
         p = P()
         self.p = p
-        arr, info = fg_array(self.ly, p, 16, 128, tun="nnnnpppp")
-        # net names inside the array cell: without them LVS has to match 2048
+        cols = 16 * NG
+        arr, info = fg_array(self.ly, p, 16, cols, tun="nnnnpppp")
+        # net names inside the array cell: without them LVS has to match the
         # identical bits by topology alone (and never finishes)
-        label_array(arr, p, info, 16, 128)
+        label_array(arr, p, info, 16, cols)
         self.ai = info
         self.put(arr, AX0, YA0)
         self.ax1 = AX0 + info["width"]
         self.ya1 = YA0 + info["height"]
-        self.instance("Xarray", array_netlist(p, 16, 128, tun="nnnnpppp"),
+        self.instance("Xarray", array_netlist(p, 16, cols, tun="nnnnpppp"),
                       dict({f"CG{r}": f"CG{r}" for r in range(16)}, VSS="VGND",
                            **{f"EG{r}": "VEE" for r in range(16)},
-                           **{f"SL{k}": "VGND" for k in range(64)},
+                           **{f"SL{k}": "VGND" for k in range(cols // 2)},
                            **{f"WL{r}": f"WL[{r}]" for r in range(16)}))
         c = self.c
         # VSS bar under the array: source lines and VSS straps end on it
@@ -179,12 +188,16 @@ class Macro:
         c = self.c
         p = self.p
         self.cg_ports = {}
-        for k in range(8):
-            cell, sp = colgrp(self.ly, k)
+        for k in range(NG):
+            cs0 = 2 * (k % 8)                  # CS level shifters of this group
+            cell, sp = colgrp(self.ly, k % 8, name=f"colgrp{k}")
+            # net names inside the group: its 16 column switches are alike, so
+            # without them LVS pairs the cs/csb/BL pins differently per group
+            label_stack(cell)
             x = AX0 + k * GROUP_W
             self.put(cell, x, YC0)
             netmap = dict(VSS="VGND", ATB="UA1", PRG=f"PRG[{k}]", AT=f"ATEST[{k}]",
-                          CSI0=f"CS[{2 * k}]", CSI1=f"CS[{2 * k + 1}]", DOUT=f"DOUT[{k}]",
+                          CSI0=f"CS[{cs0}]", CSI1=f"CS[{cs0 + 1}]", DOUT=f"DOUT[{k}]",
                           **{f"BL{i}": f"BL{16 * k + i}" for i in range(16)},
                           **{f"CS{i}": f"cs{i}" for i in range(16)},
                           **{f"CSB{i}": f"csb{i}" for i in range(16)})
@@ -198,10 +211,10 @@ class Macro:
                 pad = (xc - 0.42, yt + 0.6, xc + 0.42, yt + 1.2)
                 c.rect("M2", *pad)
                 self.pin(netmap[net], "M2", pad)
-            if k == 7:
+            if k == NG - 1:
                 self.cg_cell = cell
         self.yc1 = YC0 + self.cg_cell.info["h"]
-        xr = AX0 + 8 * GROUP_W
+        xr = AX0 + NG * GROUP_W
         self.keepout.append((AX0, YA0, self.ax1, self.yc1))      # array + colgrp row
         # bit lines: array top -> colgrp bottom port (ports sit on the colgrp's
         # routing grid, up to 0.14 off the bit line: jog half way)
@@ -248,7 +261,8 @@ class Macro:
             axis = YA0 + p.py + (r // 2) * 2 * p.py
             self.put(cell, RDX, axis, mirror=(r % 2 == 0))
             self.instance(f"Xrd{r}", row_driver2_netlist(r),
-                          {f"CGS{r}": f"CGS[{r}]", "CG": f"CG{r}", "VSS": "VGND"})
+                          {f"CGS{r}": f"CGS[{r}]", "CG": f"CG{r}", "VSS": "VGND",
+                           "VSSN": "VGND"})
             y = axis + cg_y if r % 2 else axis - cg_y
             c.rect("M1", RDX + RD_W - 0.3, y - 0.17, AX0 + 0.4, y + 0.17)
         self.keepout.append((RDX, YA0, RDX + RD_W, self.ya1))
@@ -302,7 +316,8 @@ class Macro:
         c = self.c
         # VCG source select (inputs on the right edge, analog nets on top)
         self.stack_block("Xvcg", vcgsel_band, 0.34, YB0 + 0.14,
-                         dict({ch[0]: ch[0][:-1] + f"[{ch[0][-1]}]" for ch in VCG_CH}, ATB="UA1"))
+                         dict({ch[0]: ch[0][:-1] + f"[{ch[0][-1]}]" for ch in VCG_CH},
+                              ATEST8=f"ATEST[{NG}]", ATB="UA1"))
         # VEE/4 divider: 20 x 166.78 um strips = 10 Mohm, tap after 15 strips
         div = hres_chain(self.ly, "rdiv", 20, 166.78, taps=(15,))
         dx = 23.52
@@ -393,22 +408,21 @@ class Macro:
             used.add(x)
             return x
         # colgrp pins right above their landing pads
-        for k in range(8):
-            for net in (f"PRG[{k}]", f"ATEST[{k}]", f"CS[{2 * k}]", f"CS[{2 * k + 1}]",
-                        f"DOUT[{k}]"):
+        for k in range(NG):
+            cs = [f"CS[{2 * k}]", f"CS[{2 * k + 1}]"] if k < 8 else []
+            for net in [f"PRG[{k}]", f"ATEST[{k}]"] + cs + [f"DOUT[{k}]"]:
                 pad = [b for l, b in self.nets[net] if l == "M2"][0]
                 self.top_pin(net, free((pad[0] + pad[2]) / 2))
         x = RX0 + 0.5
         for net in (["RDEN", "IOGND"] + [f"IREF[{i}]" for i in range(4)]
                     + [f"CLMP[{i}]" for i in range(2)] + ["PEN", "PCLK", "VCMP", "DACD", "PDIS"]
                     + [f"SSEL[{i}]" for i in range(4)] + [f"USEL[{i}]" for i in range(4)]
-                    + ["ATEST[8]"]):
+                    + [f"ATEST[{NG}]"]):
             x = free(x)
             self.top_pin(net, x)
             x += 2 * PIN_P
         # analog pins at the bottom edge (M3), above ua[0] / ua[1]
-        # die x of ua[0] / ua[1] (309.40 / 265.72) minus the macro x the flow
-        # picks for W = 320.32 (4.48)
+        # die x of ua[0] / ua[1] (309.40 / 265.72) minus the macro x (4.48)
         for net, cx in (("UA0", 304.92), ("UA1", 261.24)):   # UA1 = analog test bus
             box = (cx - 1.5, 0.0, cx + 1.5, 1.5)
             self.c.rect("M3", *box)

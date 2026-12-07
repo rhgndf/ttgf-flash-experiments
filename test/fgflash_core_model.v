@@ -5,8 +5,10 @@
  * Behavioural simulation model of the fgflash_core analog macro.
  * NOT synthesizable.  Units: time in ns, voltages in mV.
  *
- * - 16 rows x 128 columns = 2048 cells, each with a real threshold voltage.
- *   Byte A: row = A[7:4], column-in-group c = A[3:0], bit i -> column 16i+c.
+ * - 16 rows x 256 columns = 4096 cells, each with a real threshold voltage.
+ *   16 IO groups of 16 columns; IO g, column-in-group c -> column 16g+c.
+ *   (The controller maps byte A of bank b to row A[7:4], c = A[3:0],
+ *   bit i -> IO 8b+i.)
  * - VDAC: RC filter (tau 3 us) of DACD x 5 V.
  * - Read: DOUT[i] = 1 when VCG(row) > Vth (cell conducts = erased), valid
  *   200 ns after RDEN rises (X before), 0 while RDEN = 0.
@@ -35,7 +37,7 @@ module fgflash_core (
     input  wire [15:0] WL,
     input  wire [15:0] CGS,
     input  wire [15:0] CS,
-    input  wire [7:0]  PRG,
+    input  wire [15:0] PRG,
     input  wire        IOGND,
     input  wire        RDEN,
     input  wire [3:0]  IREF,
@@ -46,8 +48,8 @@ module fgflash_core (
     input  wire        PEN,
     input  wire        PCLK,
     input  wire        PDIS,
-    input  wire [8:0]  ATEST,
-    output reg  [7:0]  DOUT,
+    input  wire [16:0] ATEST,
+    output reg  [15:0] DOUT,
     output reg         VCMP,
     inout  wire        UA0,
     inout  wire        UA1
@@ -56,7 +58,7 @@ module fgflash_core (
   localparam real DT = 5.0;   // integration step (ns)
 
   // ---------------------------------------------------------------- state
-  real    vth [0:2047];
+  real    vth [0:4095];
   real    xer [0:15];         // pending erase exposure per row
   real    vdac, vee, vsel, vunsel, ua0_mv, bbm_min_ns;
   real    rden_t, ssel_zero_t, usel_zero_t;
@@ -122,7 +124,7 @@ module fgflash_core (
     begin
       for (rr = 0; rr < 16; rr = rr + 1) begin
         if (xer[rr] > 0.0) begin
-          for (ii = rr * 128; ii < rr * 128 + 128; ii = ii + 1)
+          for (ii = rr * 256; ii < rr * 256 + 256; ii = ii + 1)
             vth[ii] = verased(ii) + (vth[ii] - verased(ii)) * $exp(-xer[rr] / kerase(ii));
           xer[rr] = 0.0;
         end
@@ -136,7 +138,7 @@ module fgflash_core (
   task init_cells;
     integer k;
     begin
-      for (k = 0; k < 2048; k = k + 1) vth[k] = 800.0 + 0.4 * hash(k, 1);  // 0.8 .. 1.2 V
+      for (k = 0; k < 4096; k = k + 1) vth[k] = 800.0 + 0.4 * hash(k, 1);  // 0.8 .. 1.2 V
       for (k = 0; k < 16; k = k + 1) xer[k] = 0.0;
       pending = 1'b0;
     end
@@ -153,7 +155,7 @@ module fgflash_core (
     probe_idx = 0; probe_vth = 0.0;
     ssel_last_nz = 4'b0001; usel_last_nz = 4'b0001; ssel_p = 4'b0001; usel_p = 4'b0001;
     prg_any_p = 1'b0;
-    DOUT = 8'h00; VCMP = 1'b0;
+    DOUT = 16'h0000; VCMP = 1'b0;
   end
 
   // ---------------------------------------------------------------- pump clock
@@ -206,9 +208,9 @@ module fgflash_core (
         if (pending) flush_erase;
         vcg = (CGS[row_wl] === 1'b1) ? vsel : vunsel;
         vsat = vcg - 1000.0;
-        for (i = 0; i < 8; i = i + 1) begin
+        for (i = 0; i < 16; i = i + 1) begin
           if (PRG[i] === 1'b1) begin
-            ci = row_wl * 128 + i * 16 + col_cs;
+            ci = row_wl * 256 + i * 16 + col_cs;
             if (vsat > vth[ci]) vth[ci] = vth[ci] + (vsat - vth[ci]) * DT / tau_prog(ci);
           end
         end
@@ -218,18 +220,18 @@ module fgflash_core (
 
       // ---- read
       if (RDEN !== 1'b1) begin
-        DOUT = 8'h00;
+        DOUT = 16'h0000;
       end else if ($realtime - rden_t < 200.0) begin
-        DOUT = 8'hxx;
+        DOUT = 16'hxxxx;
       end else if (n_wl != 1 || n_cs != 1) begin
-        DOUT = 8'h00;
+        DOUT = 16'h0000;
       end else begin
         if (pending) flush_erase;
         vcg = (CGS[row_wl] === 1'b1) ? vsel : vunsel;
-        for (i = 0; i < 8; i = i + 1) DOUT[i] = (vcg > vth[row_wl * 128 + i * 16 + col_cs]);
+        for (i = 0; i < 16; i = i + 1) DOUT[i] = (vcg > vth[row_wl * 256 + i * 16 + col_cs]);
       end
 
-      if (probe_idx >= 0 && probe_idx < 2048) probe_vth = vth[probe_idx];
+      if (probe_idx >= 0 && probe_idx < 4096) probe_vth = vth[probe_idx];
 
       // ---- rule checks
       if (check_en != 0) begin

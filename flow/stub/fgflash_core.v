@@ -21,7 +21,7 @@ module fgflash_core (
     input  wire [15:0] WL,
     input  wire [15:0] CGS,
     input  wire [15:0] CS,
-    input  wire [7:0]  PRG,
+    input  wire [15:0] PRG,
     input  wire        IOGND,
     input  wire        RDEN,
     input  wire [3:0]  IREF,
@@ -32,9 +32,9 @@ module fgflash_core (
     input  wire        PEN,
     input  wire        PCLK,
     input  wire        PDIS,
-    input  wire [8:0]  ATEST,
+    input  wire [16:0] ATEST,
     // 3.3 V logic outputs
-    output wire [7:0]  DOUT,
+    output wire [15:0] DOUT,
     output wire        VCMP,
     // analog, wired to ua[0] / ua[1]
     inout  wire        UA0,
