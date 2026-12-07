@@ -18,7 +18,7 @@ def run(gds, netlist, top, quiet=False):
         "-rd", f"report={base}.lvsdb", "-rd", f"target_netlist={base}.extracted.cir",
         "-rd", "run_mode=deep", "-rd", "thr=4",
         "-rd", "metal_top=11K", "-rd", "mim_option=B", "-rd", "metal_level=5LM",
-        "-rd", "poly_res=1K", "-rd", "mim_cap=2",
+        "-rd", "poly_res=3k", "-rd", "mim_cap=2",
         "-rd", "spice_net_names=true", "-rd", "combine=false",
     ]
     p = subprocess.run(cmd, capture_output=True, text=True)

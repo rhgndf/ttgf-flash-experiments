@@ -1,0 +1,103 @@
+"""Passive devices: high-Rs poly resistor chains (ppolyf_u_3k).
+
+A chain is n horizontal poly2 strips of body length l and width w stacked at a
+pitch of w + 0.4 um and connected in series by M1 jumpers that alternate between
+the right and left ends (a serpentine). Each strip is one ppolyf_u_3k device
+(3 kohm/sq), so R ~= n * 3000 * l / w. The cell must sit outside DUALGATE
+(the 6 V variant is a different device) on p-substrate (bulk = `sub`).
+
+Layer recipe follows the PDK pcell (draw_ppolyf_u_high_Rs_res): RES_MK = body,
+POLY extends 0.64 past it with the contacts at the outer 0.36, PPLUS covers the
+ends and overlaps SAB by exactly 0.1, SAB extends 0.1 (length) / 0.28 (width),
+RESISTOR encloses RES_MK by 1.04 (length) / 0.4 (width).
+"""
+from gf180 import Cell, col_span
+
+RSH = 3000.0
+EXT = 0.64          # poly past the body
+CPAD = 0.36         # contact region at the poly end
+
+
+def hres_chain(ly, name, n, l, w=1.0, taps=()):
+    """Serpentine of n strips. Ports: A (start), B (end) and T<j> for each j in
+    taps = the node between strip j-1 and strip j (1 <= j < n). Origin = lower
+    left of the RESISTOR layer."""
+    c = Cell(ly, name)
+    pitch = w + 0.4
+    xa = 1.04                       # body left edge
+    xb = xa + l                     # body right edge
+    y0 = 0.4
+    ytop = y0 + (n - 1) * pitch + w
+    xl, xr = xa - EXT + CPAD / 2, xb + EXT - CPAD / 2      # contact column x
+    c.rect("RESISTOR", 0, 0, xb + 1.04, ytop + 0.4)
+    c.rect("SAB", xa - 0.1, y0 - 0.28, xb + 0.1, ytop + 0.28)
+    c.rect("PPLUS", xa - EXT - 0.18, y0 - 0.18, xa, ytop + 0.18)
+    c.rect("PPLUS", xb, y0 - 0.18, xb + EXT + 0.18, ytop + 0.18)
+    m1 = []                          # per strip: (y_lo, y_hi) of the contact M1
+    for k in range(n):
+        y = y0 + k * pitch
+        c.rect("POLY", xa - EXT, y, xb + EXT, y + w)
+        c.rect("RES_MK", xa, y, xb, y + w)
+        for xc in (xl, xr):
+            c.contact_col(xc, y + 0.07, y + w - 0.07, mw=0.34)
+        _, lo, hi = col_span(y + 0.07, y + w - 0.07)
+        m1.append((lo, hi))
+    ports = {}
+
+    def box(x, k0, k1):
+        return (x - 0.17, m1[k0][0], x + 0.17, m1[k1][1])
+
+    ports["A"] = ("M1", box(xl, 0, 0))
+    for k in range(n - 1):           # node between strip k and k+1
+        x = xr if k % 2 == 0 else xl
+        b = box(x, k, k + 1)
+        c.rect("M1", *b)
+        if k + 1 in taps:
+            ports[f"T{k + 1}"] = ("M1", b)
+    ports["B"] = ("M1", box(xl if n % 2 == 0 else xr, n - 1, n - 1))
+    c.info = dict(w=xb + 1.04, h=ytop + 0.4, ports=ports, n=n, l=l, wr=w,
+                  r=n * RSH * l / w)
+    return c
+
+
+def hres_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
+    nodes = ["A"] + [f"T{j}" if j in taps else f"n{j}" for j in range(1, n)] + ["B"]
+    pins = ["A", "B"] + [f"T{j}" for j in sorted(taps)] + [sub]
+    L = [f".SUBCKT {name} " + " ".join(pins)]
+    for k in range(n):
+        L.append(f"R{k} {nodes[k]} {nodes[k + 1]} {sub} ppolyf_u_3k L={l}u W={w}u")
+    L.append(".ENDS")
+    return "\n".join(L) + "\n"
+
+
+def sim_netlist(name, n, l, w=1.0, taps=(), sub="VSS"):
+    """Same subckt for ngspice (the PDK model is a subckt: X ... r_length/r_width)."""
+    s = hres_netlist(name, n, l, w, taps, sub)
+    out = []
+    for line in s.splitlines():
+        if line.startswith("R"):
+            p = line.split()
+            out.append(f"X{p[0]} {p[1]} {p[2]} {p[3]} ppolyf_u_3k r_length={l}e-6 r_width={w}e-6")
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def label(c, sub="VSS"):
+    for net, (layer, (x0, y0, x1, y1)) in c.info["ports"].items():
+        c.rect(layer + "_LBL", x0, y0, x1, y1)
+        c.label(layer + "_LBL", net, (x0 + x1) / 2, (y0 + y1) / 2)
+
+
+if __name__ == "__main__":
+    import sys
+    from gf180 import new_layout, write
+    ly = new_layout()
+    c = hres_chain(ly, "rtest", 6, 10.0, taps=(2, 4))
+    label(c)
+    # substrate tap so the bulk terminal has a label
+    from devices import ptap
+    ptap(c, 0.3, -1.2, c.info["w"] - 0.3, -0.84)
+    c.label("M1_LBL", "VSS", 1.0, -1.02)
+    write(ly, sys.argv[1])
+    open(sys.argv[2], "w").write(hres_netlist("rtest", 6, 10.0, taps=(2, 4)))
