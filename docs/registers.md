@@ -12,8 +12,8 @@ tile.
 
 Conventions:
 * `clk` is the TT clock, designed for 50 MHz and verified at 10 MHz. The
-  hardened design meets 50 MHz at the typical corner (+8 ns slack); at the
-  slow corner (ss, 125 C, 3.0 V) its limit is about 43 MHz.
+  hardened design meets 50 MHz at the typical corner (+5.8 ns slack); at the
+  slow corner (ss, 125 C, 3.0 V) its limit is about 38 MHz.
 * A "clock" means one `clk` period. Times in brackets assume 50 MHz.
 * `T(x)` is the pulse-time encoding:
   `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks, i.e. 1..64 ticks of 1, 16,
@@ -331,11 +331,11 @@ GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
 | Block | Storage | Area (um^2) |
 |-------|---------|-------------|
 | `fgflash_i2c` | 32 FF | 4,797 |
-| `fgflash_seq` | 52 FF | 9,474 |
+| `fgflash_seq` | 53 FF | 9,738 |
 | `fgflash_drv` (incl. row / column / CG decode, bank steering) | 14 FF | 5,587 |
 | `fgflash_regs`: write decode, read mux, configuration registers (`fgflash_lreg`) | 78 latches | 4,882 |
-| sum of the blocks | | 24,740 |
-| **flattened `fgflash_ctrl`** | 98 FF + 78 latches | **24,334** |
+| sum of the blocks | | 25,004 |
+| **flattened `fgflash_ctrl`** | 99 FF + 78 latches | **24,742** |
 
 The first version was 44.2k um^2.
 
