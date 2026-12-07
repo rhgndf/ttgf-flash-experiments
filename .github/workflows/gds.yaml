@@ -98,9 +98,13 @@ jobs:
         with:
           paths: test/results.xml
 
+  # Publishes the GDS viewer to GitHub Pages. It needs Pages enabled with
+  # source "GitHub Actions" (repository Settings -> Pages); until then the
+  # deploy fails, which must not fail the workflow.
   viewer:
     needs: gds
     runs-on: ubuntu-24.04
+    continue-on-error: true
     permissions:
       pages: write      # to deploy to Pages
       id-token: write   # to verify the deployment originates from an appropriate source
