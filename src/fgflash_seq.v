@@ -57,7 +57,7 @@ module fgflash_seq (
     output reg  [7:0]  data,
     output reg  [3:0]  pulses,
     output reg         err,
-    output wire        busy,
+    output reg         busy,         // = (st != IDLE), from a flip-flop: INT pin
     // decoded controls for the macro driver
     output wire        g_r,          // read / verify states
     output wire        g_p,          // program states
@@ -104,7 +104,6 @@ module fgflash_seq (
   assign e_chip   = (op == 3'd5);
 
   assign idle = s_idle;
-  assign busy = ~s_idle;
   assign g_r  = (st[3:1] == 3'b010);
   assign g_p  = (st[3:1] == 3'b001);
   assign g_e  = (st[3:2] == 2'b10);
@@ -196,6 +195,7 @@ module fgflash_seq (
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       st     <= IDLE;
+      busy   <= 1'b0;
       op     <= 3'd0;
       memop  <= 1'b0;
       memv   <= 1'b0;
@@ -206,6 +206,7 @@ module fgflash_seq (
       data   <= 8'hFF;
     end else begin
       st <= st_nxt;
+      busy <= (st_nxt != IDLE);   // no decode glitches on the INT pin
 
       if (cmd_go) begin
         op    <= wdata[2:0] & {3{~wdata[4]}};

@@ -16,6 +16,8 @@
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 50,
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 250,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 250,
   "//": "the resizer must not buffer the analog nets (and cannot: they end on two analog pins)",
   "RSZ_DONT_TOUCH_RX": "^ua\\[",
 
