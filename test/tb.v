@@ -1,8 +1,11 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
-/* This testbench just instantiates the module and makes some convenient wires
-   that can be driven / tested by the cocotb test.py.
+/* Testbench for tt_um_rhgndf_fgflash.
+   - The I2C bus is modelled as open drain: the line is low when either the
+     master (scl_m / sda_m = 0) or the DUT (uio_oe = 1 with uio_out = 0)
+     pulls it, high otherwise (ideal pull-up).
+   - RTL simulation uses the behavioural macro model test/fgflash_core_model.v.
 */
 module tb ();
 
@@ -13,37 +16,45 @@ module tb ();
     #1;
   end
 
-  // Wire up the inputs and outputs:
   reg clk;
   reg rst_n;
   reg ena;
   reg [7:0] ui_in;
-  reg [7:0] uio_in;
+  reg [7:0] uio_ext;     // other uio inputs, driven by the test
+  reg scl_m, sda_m;      // I2C master: 0 = pull low, 1 = release
   wire [7:0] uo_out;
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
-`ifdef GL_TEST
-  wire VPWR = 1'b1;
+  wire [7:0] ua;
+
+  wire scl_bus = scl_m & ~(uio_oe[2] & ~uio_out[2]);
+  wire sda_bus = sda_m & ~(uio_oe[3] & ~uio_out[3]);
+  wire [7:0] uio_in = {uio_ext[7:4], sda_bus, scl_bus, uio_ext[1:0]};
+  wire int_pin = uio_out[0] & uio_oe[0];
+
   wire VGND = 1'b0;
-`endif
+  wire VDPWR = 1'b1;
+  wire VAPWR = 1'b1;
 
-  // Replace tt_um_example with your module name:
-  tt_um_example user_project (
+  initial begin
+    scl_m = 1'b1;
+    sda_m = 1'b1;
+    uio_ext = 8'h00;
+  end
 
-      // Include power ports for the Gate Level test:
-`ifdef GL_TEST
-      .VPWR(VPWR),
-      .VGND(VGND),
-`endif
-
-      .ui_in  (ui_in),    // Dedicated inputs
-      .uo_out (uo_out),   // Dedicated outputs
-      .uio_in (uio_in),   // IOs: Input path
-      .uio_out(uio_out),  // IOs: Output path
-      .uio_oe (uio_oe),   // IOs: Enable path (active high: 0=input, 1=output)
-      .ena    (ena),      // enable - goes high when design is selected
-      .clk    (clk),      // clock
-      .rst_n  (rst_n)     // not reset
+  tt_um_rhgndf_fgflash user_project (
+      .VGND   (VGND),
+      .VDPWR  (VDPWR),
+      .VAPWR  (VAPWR),
+      .ui_in  (ui_in),
+      .uo_out (uo_out),
+      .uio_in (uio_in),
+      .uio_out(uio_out),
+      .uio_oe (uio_oe),
+      .ua     (ua),
+      .ena    (ena),
+      .clk    (clk),
+      .rst_n  (rst_n)
   );
 
 endmodule

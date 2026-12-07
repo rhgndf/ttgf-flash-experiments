@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+PROJECT_SOURCES = project.v fgflash_ctrl.v fgflash_i2c.v fgflash_lreg.v
 
 ifneq ($(GATES),yes)
 
@@ -30,6 +30,9 @@ VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilo
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
 endif
+
+# Behavioural model of the analog macro (RTL and gate level)
+VERILOG_SOURCES += $(PWD)/fgflash_core_model.v
 
 # Allow sharing configuration between design and testbench via `include`:
 COMPILE_ARGS 		+= -I$(SRC_DIR)
