@@ -5,8 +5,8 @@
  * fgflash_drv -- drives the fgflash_core pins from the sequencer state
  * (automatic operations) or the MAN_* registers (manual states).
  *   - WL / CS / CGS decode from ADDR (one row, one column, one sector decoder)
- *   - PRG / ATEST on the IO groups of the selected bank (BANK: 0 = IO 0-7,
- *     1 = IO 8-15; the rows are shared by both banks)
+ *   - PRG / ATEST / DOUT on the IO groups of the selected bank (BANK: 0 =
+ *     IO 0-7, 1 = IO 8-15; the rows are shared by both banks)
  *   - SSEL / USEL: registered one-hot with hardware break-before-make
  *     (>= 2 all-zero clocks between two different selections)
  *   - pulse-density DAC (DACD), VDAC = 5 V * code / 256: binary rate
@@ -56,8 +56,14 @@ module fgflash_drv (
     output reg         dacd,
     output reg         pclk,
     output wire [16:0] atest,
+    input  wire [15:0] dout,
+    output wire [7:0]  dout_b,    // DOUT of the selected bank
     input  wire        vcmp
 );
+
+  // the IO groups of the selected bank
+  wire [15:0] bmask = bank ? 16'hFF00 : 16'h00FF;
+  assign dout_b = bank ? dout[15:8] : dout[7:0];
 
   // ---------------------------------------------------------------- row / column / CG
   wire        a_on  = g_r | g_p;
@@ -82,7 +88,7 @@ module fgflash_drv (
   endgenerate
 
   wire [7:0] p = {8{o_prg}} & ~data;  // 0 bits of DATA are programmed
-  assign prg = bank ? {p, 8'd0} : {8'd0, p};
+  assign prg = bmask & {p, p};
   assign iognd = g_m ? man_ctl[0] : ~a_on;
 
   // ---------------------------------------------------------------- SSEL / USEL
@@ -162,7 +168,7 @@ module fgflash_drv (
   // MISC[3:0]: 0 off, 1..8 IO0..7 of the selected bank, 9 VDAC; connected
   // while idle or in manual mode
   wire [15:0] adec = {16{idle | g_m}} & (16'd1 << misc[3:0]);
-  assign atest = {adec[9], bank ? {adec[8:1], 8'd0} : {8'd0, adec[8:1]}};
+  assign atest = {adec[9], bmask & {adec[8:1], adec[8:1]}};
 
   wire _unused = &{man_ctl[2:1], man_src[3], adec[15:10], adec[0], 1'b0};
 

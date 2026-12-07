@@ -50,8 +50,6 @@ module fgflash_seq (
     input  wire        vcmp_q,
     input  wire        bbm_idle,
     // state
-    output reg  [3:0]  st,
-    output reg  [2:0]  op,
     output reg  [7:0]  addr,
     output reg         bank,         // selected IO groups (0: 0-7, 1: 8-15)
     output reg  [7:0]  data,
@@ -78,7 +76,8 @@ module fgflash_seq (
                    ESET   = 4'd8,  EPUMP  = 4'd9,  EPULSE = 4'd10, EDIS   = 4'd11,
                    MSET   = 4'd12, MPULSE = 4'd13, MHOLD  = 4'd14;
 
-  reg  [3:0] st_nxt;
+  reg  [3:0] st, st_nxt;
+  reg  [2:0] op;       // command of the running operation (CMD[2:0])
   reg        memop;    // PROGRAM started by a MEM write: ADDR++ at the end
   reg        memv;     // DATA holds the sensed byte at ADDR (MEM read ready)
   reg  [5:0] th;
