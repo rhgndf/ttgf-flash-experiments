@@ -36,6 +36,8 @@ L = {
     "POLY_LBL": (30, 10),
     "COMP_LBL": (22, 10),
     "PR_BNDRY": (0, 0),
+    "V5_XTOR": (112, 1),
+    "MOS_CAP_MK": (166, 5),
 }
 
 # Design rules used by the generators (LV = 3.3 V devices, MV = 6 V devices)
@@ -71,6 +73,15 @@ R = dict(
     imp_enc_comp=0.16, imp_enc_gate=0.23, imp_w=0.4,
     dv_enc_comp=0.24, dv_enc_poly=0.4, dv_comp=0.24,
 )
+
+
+def col_span(y1, y2):
+    """(n, m1_lo, m1_hi) of a contact column placed by Cell.contact_col(y1, y2)."""
+    s, sp = R["co"], R["co_sp"]
+    n = max(1, int((y2 - y1 + sp) // (s + sp)))
+    total = n * s + (n - 1) * sp
+    y0 = (y1 + y2) / 2 - total / 2
+    return n, y0 - 0.06, y0 + total + 0.06
 
 
 def snap(v):
@@ -182,7 +193,9 @@ class Cell:
             self.rect("M1", x0 - 0.06, cy - s / 2 - 0.06, x0 + total + 0.06, cy + s / 2 + 0.06)
         return n
 
-    def contact_col(self, cx, y1, y2, m1=True):
+    def contact_col(self, cx, y1, y2, m1=True, mw=0.34):
+        """Contacts between y1..y2 (contact edges) at x=cx; M1 strip of width mw
+        (>= 0.32: 0.05 side overlap needs the 0.06 end-of-line overlap, CO.6b)."""
         s, sp = R["co"], R["co_sp"]
         n = max(1, int((y2 - y1 + sp) // (s + sp)))
         total = n * s + (n - 1) * sp
@@ -191,7 +204,7 @@ class Cell:
             cy = y0 + s / 2 + i * (s + sp)
             self.rect_c("CONT", cx, cy, s, s)
         if m1:
-            self.rect("M1", cx - s / 2 - 0.06, y0 - 0.06, cx + s / 2 + 0.06, y0 + total + 0.06)
+            self.rect("M1", cx - mw / 2, y0 - 0.06, cx + mw / 2, y0 + total + 0.06)
         return n
 
     def via_row(self, via, x1, x2, cy, lo=None, hi=None, enc=0.06):

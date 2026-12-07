@@ -1,0 +1,133 @@
+"""5 V periphery cells: level shifter + CG row driver.
+
+All cells use the same 6.72 um row template (equal to the bitcell row pitch):
+
+    y 6.00..6.72  VAPWR rail (M1) over the n-well tap
+    y 3.70..      PMOS (n-well from y = 3.10)
+    y 2.92..3.28  gate contacts of shared N/P poly fingers
+    y 1.00..2.50  NMOS
+    y 0.00..0.60  VSS rail (M1) over the substrate tap
+
+Level shifter (3.3 V -> VAPWR), pass-gate input so no 3.3 V inverter is needed:
+    MN1 OB <- IN (gate) ; MN2 O <- IN (source), gate = VDPWR ; MP1/MP2 cross-coupled.
+    O follows IN with a 0/VAPWR swing, OB is its complement.
+"""
+from bitcell import P
+from devices import mos, mv_region, ptap, ntap
+from gf180 import Cell, R
+from router import Router
+
+H = P().py                      # 6.72
+YN, WN = 1.00, 1.5              # NMOS row
+YP = 3.70                       # PMOS row bottom
+NW0 = 3.10                      # n-well bottom
+YG = 3.10                       # shared-gate contact row
+GX0, GY0 = 0.22, 0.30           # router grid origin (pitch 0.28)
+RAIL_VSS = (0.0, 0.60)
+RAIL_VAA = (6.00, H)
+
+
+def _frame(c, w):
+    """Rails, taps, wells and 5 V marker layers for a cell of width w."""
+    c.rect("M1", 0, RAIL_VSS[0], w, RAIL_VSS[1])
+    c.rect("M1", 0, RAIL_VAA[0], w, RAIL_VAA[1])
+    ptap(c, 0.30, 0.12, w - 0.30, 0.48, m1=False)
+    c.rect("NWELL", 0, NW0, w, H)
+    ntap(c, 0.30, 6.05, w - 0.30, 6.41, m1=False)
+    mv_region(c, 0, 0, w, H)
+    # continuous implant bands (avoid narrow NPLUS/PPLUS gaps between devices)
+    c.rect("NPLUS", 0.14, YN - 0.23, w - 0.14, YN + WN + 0.23)
+    c.rect("PPLUS", 0.14, YP - 0.23, w - 0.14, YP + WN + 0.23)
+
+
+def _sd(d, k):
+    """Pin box (the M1 strip) of S/D column k of device d."""
+    return ("M1", d["sdbox"][k])
+
+
+def _pad(x, y):
+    return ("M1", (x - 0.16, y - 0.23, x + 0.16, y + 0.23))
+
+
+def _shared_gate(c, x, l, y0, y1):
+    """Poly finger from NMOS to PMOS with a contact in the middle row."""
+    c.rect("POLY", x - l / 2, y0, x + l / 2, y1)
+    c.rect("POLY", x - max(l, 0.36) / 2, YG - 0.18, x + max(l, 0.36) / 2, YG + 0.18)
+    c.contact(x, YG, m1=False)
+    c.rect_c("M1", x, YG, 0.32, 0.46)
+
+
+def row_driver(ly, name="rowdrv"):
+    """Level shifter + two transmission gates.
+
+    CGS=1 -> CG = VS (VCG_SEL bus), CGS=0 -> CG = VU (VCG_UNSEL bus).
+    Pins: CGS (3.3 V in), VDPWR (bias), VS, VU, CG, VSS, VAPWR.
+    """
+    c = Cell(ly, name)
+    W = 9.24
+    _frame(c, W)
+    # device x0 = 0.04 (mod 0.28) and L = 0.6 put every S/D strip and gate on the
+    # router grid (origin GX0, GY0)
+    mn2 = mos(c, 0.60, YN, WN, kind="n", gates="t", gyt=YG)          # [IN | VDPWR | O]
+    mpc = mos(c, 1.72, YP, 0.5, l=0.6, nf=2, kind="p", gates="t", gyt=4.78)  # [O|OB|VAA|O|OB]
+    mn1 = mos(c, 3.96, YN, WN, kind="n", gates="t", gyt=YG)          # [OB | IN | VSS]
+    tgn = mos(c, 5.92, YN, WN, nf=2, kind="n", gates="n")            # [VS | O | CG | OB | VU]
+    tgp = mos(c, 5.92, YP, WN, l=0.6, nf=2, kind="p", gates="n")     # [VU | O | CG | OB | VS]
+    for xg in tgn["g"]:
+        _shared_gate(c, xg, 0.6, YN + WN, YP)
+    # direct M1 connections
+    c.rect("M1", 1.90 - 0.16, YN + 0.5, 1.90 + 0.16, YP + 0.3)     # O: MN2 D - MP S/D0
+    c.rect("M1", 4.14 - 0.16, YN + 0.5, 4.14 + 0.16, YP + 0.3)     # OB: MN1 D - MP S/D2
+    xcg = tgn["sd"][1]
+    c.rect("M1", xcg - 0.16, YN + 0.5, xcg + 0.16, YP + 0.5)       # CG
+    c.rect("M1", 3.02 - 0.16, YP + 0.2, 3.02 + 0.16, RAIL_VAA[0] + 0.1)  # MP source
+    c.rect("M1", 5.26 - 0.16, RAIL_VSS[1] - 0.1, 5.26 + 0.16, YN + 0.5)  # MN1 source
+    pins = {
+        "O": [_sd(mn2, 1), _sd(mpc, 0), _pad(mpc["g"][1], mpc["gy"][1]), _pad(tgn["g"][0], YG)],
+        "OB": [_sd(mn1, 0), _sd(mpc, 2), _pad(mpc["g"][0], mpc["gy"][0]), _pad(tgn["g"][1], YG)],
+        "IN": [_sd(mn2, 0), _pad(mn1["g"][0], mn1["gy"][0])],
+        "VS": [_sd(tgn, 0), _sd(tgp, 2)],
+        "VU": [_sd(tgn, 2), _sd(tgp, 0)],
+    }
+    rt = Router(c, (GX0, GY0, W - 0.2, H - 0.2), layers=("M1", "M2", "M3"),
+                cost={"M3": (8, 8)})
+    rt.add_obstacles_from_cell(pins)
+    rt.route_all(pins, ("VS", "VU", "O", "OB", "IN"))
+    rt.commit()
+    c.info = dict(w=W, pins=pins, rt=rt,
+                  ports=dict(CGS=pins["IN"][0], VDPWR=_pad(mn2["g"][0], mn2["gy"][0]),
+                             VS=pins["VS"][0], VU=pins["VU"][0], CG=_sd(tgn, 1)))
+    return c
+
+
+def row_driver_netlist(name="rowdrv"):
+    m = "nfet_05v0", "pfet_05v0"
+    return f""".SUBCKT {name} CGS VDPWR VS VU CG VSS VAPWR
+MMN2 O VDPWR CGS VSS {m[0]} W=1.5u L=0.6u
+MMN1 OB CGS VSS VSS {m[0]} W=1.5u L=0.6u
+MMP1 O OB VAPWR VAPWR {m[1]} W=0.5u L=0.6u
+MMP2 OB O VAPWR VAPWR {m[1]} W=0.5u L=0.6u
+MTN1 VS O CG VSS {m[0]} W=1.5u L=0.6u
+MTN2 CG OB VU VSS {m[0]} W=1.5u L=0.6u
+MTP1 VU O CG VAPWR {m[1]} W=1.5u L=0.6u
+MTP2 CG OB VS VAPWR {m[1]} W=1.5u L=0.6u
+.ENDS
+"""
+
+
+def label_ports(c, ports, extra=()):
+    for net, (layer, (x0, y0, x1, y1)) in ports.items():
+        c.rect(layer + "_LBL", x0, y0, x1, y1)
+        c.label(layer + "_LBL", net, (x0 + x1) / 2, (y0 + y1) / 2)
+    for net, layer, x, y in extra:
+        c.label(layer + "_LBL", net, x, y)
+
+
+if __name__ == "__main__":
+    import sys
+    from gf180 import new_layout, write
+    ly = new_layout()
+    c = row_driver(ly)
+    label_ports(c, c.info["ports"], [("VSS", "M1", 0.3, 0.3), ("VAPWR", "M1", 0.3, 6.36)])
+    write(ly, sys.argv[1])
+    open(sys.argv[2], "w").write(row_driver_netlist())
