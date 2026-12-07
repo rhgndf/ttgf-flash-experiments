@@ -49,7 +49,7 @@ module fgflash_ctrl (
   // ---------------------------------------------------------------- I2C
   wire [4:0] ptr;
   wire [7:0] wdata, rdata;
-  wire       wr_q, mem_ld, mem_rd_wait, mem_rd_rdy, mem_wr_rdy;
+  wire       wr_q, rd_ld, mem_rd_wait, mem_rd_rdy, mem_wr_rdy;
 
   fgflash_i2c #(
       .ADDR   (7'h20),
@@ -65,7 +65,7 @@ module fgflash_ctrl (
       .wdata      (wdata),
       .wr_q       (wr_q),
       .rdata      (rdata),
-      .mem_ld     (mem_ld),
+      .rd_ld      (rd_ld),
       .mem_rd_rdy (mem_rd_rdy),
       .mem_wr_rdy (mem_wr_rdy),
       .mem_rd_wait(mem_rd_wait)
@@ -79,10 +79,12 @@ module fgflash_ctrl (
   wire [5:0] sense;
   wire [6:0] man_ctl, man_src;
 
+  wire [3:0] st;
+  wire [2:0] op;
   wire [3:0] pulses;
   wire [7:0] addr, data;
   wire       bank, err, idle, vcmp_q, wl_on;
-  wire [7:0] dout_b;         // DOUT of the selected bank
+  wire [7:0] dout_b = bank ? dout[15:8] : dout[7:0];   // the selected bank's IO
   wire [7:0] status = {3'b000, pen, vcmp_q, 1'b0, err, busy};
 
   fgflash_regs regs (
@@ -117,7 +119,7 @@ module fgflash_ctrl (
 
   // ---------------------------------------------------------------- sequencer
   wire g_r, g_p, g_e, g_m, op_read, e_sec, e_chip;
-  wire o_prg, bbm_idle;
+  wire o_rden, o_prg, o_pen, bbm_idle;
   wire [11:0] tl;
 
   fgflash_seq seq (
@@ -130,7 +132,7 @@ module fgflash_ctrl (
       .w_data     (w_data),
       .w_mem      (w_mem),
       .w_bank     (w_bank),
-      .mem_ld     (mem_ld),
+      .mem_ld     (rd_ld & (ptr == 5'h05)),
       .mem_rd_wait(mem_rd_wait),
       .mem_rd_rdy (mem_rd_rdy),
       .mem_wr_rdy (mem_wr_rdy),
@@ -142,6 +144,8 @@ module fgflash_ctrl (
       .dout       (dout_b),
       .vcmp_q     (vcmp_q),
       .bbm_idle   (bbm_idle),
+      .st         (st),
+      .op         (op),
       .addr       (addr),
       .bank       (bank),
       .data       (data),
@@ -156,9 +160,9 @@ module fgflash_ctrl (
       .e_sec      (e_sec),
       .e_chip     (e_chip),
       .op_read    (op_read),
-      .o_rden     (rden),
+      .o_rden     (o_rden),
       .o_prg      (o_prg),
-      .o_pen      (pen),
+      .o_pen      (o_pen),
       .tl         (tl)
   );
 
@@ -178,7 +182,7 @@ module fgflash_ctrl (
       .addr    (addr),
       .data    (data),
       .o_prg   (o_prg),
-      .o_pen   (pen),
+      .o_pen   (o_pen),
       .tl      (tl[7:0]),
       .bbm_idle(bbm_idle),
       .vcmp_q  (vcmp_q),
@@ -200,18 +204,18 @@ module fgflash_ctrl (
       .dacd    (dacd),
       .pclk    (pclk),
       .atest   (atest),
-      .dout    (dout),
-      .dout_b  (dout_b),
       .vcmp    (vcmp)
   );
 
-  assign pdis = ~pen;
+  assign rden = o_rden;
+  assign pen  = o_pen;
+  assign pdis = ~o_pen;
   assign iref = sense[3:0];
   assign clmp = sense[5:4];
 
   // live status on uo_out
-  assign dbg = {busy, err, vcmp_q, pen, rden, o_prg & ~&data, wl_on, dacd};
+  assign dbg = {busy, err, vcmp_q, pen, rden, |prg, wl_on, dacd};
 
-  wire _unused = &{tl[11:8], 1'b0};
+  wire _unused = &{st, op, tl[11:8], 1'b0};
 
 endmodule

@@ -38,7 +38,7 @@ module fgflash_i2c #(
     output wire [7:0] wdata,
     output reg        wr_q,
     input  wire [7:0] rdata,
-    output wire       mem_ld,      // a MEM byte was taken from rdata
+    output wire       rd_ld,       // a byte was taken from rdata (ptr still old)
     input  wire       mem_rd_rdy,
     input  wire       mem_wr_rdy,
     output wire       mem_rd_wait  // stretching, waiting for MEM read data
@@ -81,7 +81,7 @@ module fgflash_i2c #(
   wire rd_go     = (rd_bound | (pend & (st == S_RD))) & (~is_mem | mem_rd_rdy);
   wire wr_go     = (wr_bound | (pend & (st == S_WR))) & (~is_mem | mem_wr_rdy);
 
-  assign mem_ld      = rd_go & ~start & ~stop & is_mem;
+  assign rd_ld       = rd_go & ~start & ~stop;
   assign mem_rd_wait = pend & (st == S_RD);
 
   always @(posedge clk or negedge rst_n) begin
