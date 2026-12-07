@@ -18,8 +18,11 @@ Conventions:
 * `T(x)` is the pulse-time encoding:
   `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks, i.e. 1..64 ticks of 1, 16,
   256 or 4096 clocks.
-* Byte address `A[7:0]`: row = `A[7:4]` (16 rows), column in group = `A[3:0]`.
-  One row is one 16-byte page. A sector is 4 rows (`A[7:6]`).
+* Two banks (two `fgflash_core` macros) of 256 bytes. BANK picks the macro
+  that all commands, the MEM window and RAW act on; the other one sits in
+  the idle drive and keeps its data.
+* Byte address `A[7:0]` inside the bank: row = `A[7:4]` (16 rows), column in
+  group = `A[3:0]`. One row is one 16-byte page. A sector is 4 rows (`A[7:6]`).
 
 ## Pins
 
@@ -74,7 +77,7 @@ Conventions:
 
 R = read, W = write, RW = both. The configuration registers 0x08..0x12 are
 **write-only**: they read as 0x00. Unimplemented bits ignore writes.
-Addresses 0x13..0x1F read 0x00 and ignore writes. Every register keeps its
+Addresses 0x14..0x1F read 0x00 and ignore writes. Every register keeps its
 value until the next write or `rst_n`, which resets it to the Reset column.
 
 | Addr | Name | R/W | Reset | Bits |
@@ -98,6 +101,7 @@ value until the next write or `rst_n`, which resets it to the Reset column.
 | 0x10 | MISC | W | 0x00 | [3:0] ATEST select, [5:4] pump clock divider |
 | 0x11 | MAN_CTL | W | 0x01 | [0] IOGND, [1] RDEN, [2] PEN, [3] WL on, [4] CS on, [6:5] CG mode |
 | 0x12 | MAN_SRC | W | 0x44 | [1:0] SSEL source, [2] SSEL on, [5:4] USEL source, [6] USEL on |
+| 0x13 | BANK | RW | 0x00 | [0] selected bank (macro `u_core0` / `u_core1`); [7:1] read 0 |
 
 Notes:
 * **STATUS.busy**, which is also the INT pin, is 1 from the clock after a
@@ -113,6 +117,12 @@ Notes:
   err reports a failure in any byte of the burst.
 * **ADDR** and **DATA** writes are ignored while busy, except in MANUAL_HOLD,
   where they are accepted and take effect at once.
+* **BANK** writes are ignored while busy (MANUAL_HOLD included) and within 3
+  clocks of the end of a command, while SSEL/USEL return to GND. At the
+  switch both macros see the idle drive, so it causes no glitch. The
+  unselected macro gets WL, CGS, CS, PRG, RDEN, PEN, PCLK and ATEST = 0,
+  IOGND = 1 and SSEL = USEL = GND; DACD, IREF and CLMP go to both (VDAC
+  stays settled in either bank). ua[0]/ua[1] connect to both macros.
 * VDAC = 5 V x code / 256: 0x66 is 2.0 V, 0x80 is 2.5 V, 0x73 is 2.25 V.
   The pump regulates VEE to 4 x VDAC (the macro compares VEE/4 with VDAC).
 * **MISC[3:0] ATEST**: code `n` in 1..9 drives ATEST[n-1], i.e. IO0..IO7
@@ -131,7 +141,7 @@ ignored. Undefined codes are ignored and do not change err.
 | 0x02 | PROGRAM | program the 0-bits of DATA into ADDR, verify at VVFY |
 | 0x03 | ERASE_ROW | NPULSE erase pulses on the row of ADDR (16 bytes) |
 | 0x04 | ERASE_SECTOR | NPULSE erase pulses on the 4-row sector of ADDR (64 bytes) |
-| 0x05 | ERASE_CHIP | NPULSE erase pulses on all 16 rows |
+| 0x05 | ERASE_CHIP | NPULSE erase pulses on all 16 rows of the selected bank |
 | 0x10 | MANUAL | apply the manual pin values, then one `T(TPULSE)` pulse |
 | 0x11 | MANUAL_HOLD | apply the manual pin values until ABORT |
 | 0x12 | ABORT | stop everything and return to idle (accepted at any time) |
@@ -243,7 +253,7 @@ PULSES, DATA and err keep their values.
 
 * **Read**. For every byte the slave stretches SCL while a READ of ADDR runs
   (settle + sense), returns the byte, then ADDR += 1, wrapping from 0xFF to
-  0x00. A burst therefore costs one settle and one sense per byte; set a
+  0x00 in the same bank. A burst therefore costs one settle and one sense per byte; set a
   short settle (TREAD[7:4] = 0) for long bursts.
 * **Write**. The controller writes DATA and starts a PROGRAM at ADDR. When
   the program finishes, ADDR += 1. A further MEM byte is stretched until the
@@ -315,20 +325,18 @@ Compared with the first version of the controller (44k um^2):
 ## Area
 
 GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
-`yosys synth -flatten -top fgflash_ctrl; dfflibmap; abc; stat`:
+`yosys synth -flatten -top <block>; dfflibmap; abc; stat`:
 
 | Block | Storage | Area (um^2) |
 |-------|---------|-------------|
-| `fgflash_i2c` | 32 FF | 4,757 |
-| `fgflash_seq` | 51 FF | 9,406 |
-| `fgflash_drv` | 14 FF | 5,323 |
-| `fgflash_regs`: write decode, read mux | | 1,157 |
-| `fgflash_lreg`: configuration registers | 78 latches | 3,693 |
-| `fgflash_ctrl` glue | | 123 |
-| sum of the blocks (hierarchical synthesis) | | 24,459 |
-| **flattened `fgflash_ctrl`** | 97 FF + 78 latches | **23,581** |
+| `fgflash_i2c` | 32 FF | 4,768 |
+| `fgflash_seq` | 52 FF | 9,512 |
+| `fgflash_drv` | 14 FF | 3,591 |
+| `fgflash_regs`: write decode, read mux, configuration registers (`fgflash_lreg`) | 78 latches | 4,882 |
+| sum of the blocks | | 22,753 |
+| **flattened `fgflash_ctrl`** | 98 FF + 78 latches | **22,237** |
+| `fgflash_bank` (row / column / CG decode, idle gating), one per macro | | 2 x 2,276 |
 
-Flattened: flip-flops 7,034, latches 3,692, combinational logic 12,855.
 The first version was 44.2k um^2.
 
 The configuration registers are latches with asynchronous reset, written from

@@ -2,15 +2,16 @@
  * Copyright (c) 2026 rhgndf
  * SPDX-License-Identifier: Apache-2.0
  *
- * fgflash_drv -- drives the fgflash_core pins from the sequencer state
- * (automatic operations) or the MAN_* registers (manual states).
- *   - WL / CS / CGS decode from ADDR (one row, one column, one sector decoder)
+ * fgflash_drv -- macro drive from the sequencer state (automatic operations)
+ * or the MAN_* registers (manual states).
+ *   - WL / CS on and the CG mode (row / sector / all); fgflash_bank decodes
+ *     them with ADDR next to each macro
  *   - SSEL / USEL: registered one-hot with hardware break-before-make
  *     (>= 2 all-zero clocks between two different selections)
  *   - pulse-density DAC (DACD), VDAC = 5 V * code / 256: binary rate
  *     multiplier on the free-running prescaler
  *   - pump clock PCLK = clk / 2^(div+1), gated low while PEN = 0 or VCMP = 1
- *   - VCMP 2-FF synchronizer, ATEST decode
+ *   - VCMP 2-FF synchronizer, ATEST enable
  */
 `default_nettype none
 
@@ -26,7 +27,6 @@ module fgflash_drv (
     input  wire        op_read,
     input  wire        e_sec,     // erase region = sector
     input  wire        e_chip,    // erase region = chip
-    input  wire [7:0]  addr,
     input  wire [7:0]  data,
     input  wire        o_prg,
     input  wire        o_pen,
@@ -39,44 +39,31 @@ module fgflash_drv (
     input  wire [7:0]  vvfy,
     input  wire [7:0]  vprog,
     input  wire [7:0]  verase,
-    input  wire [5:0]  misc,      // [3:0] ATEST select, [5:4] PCLK divider
+    input  wire [1:0]  pdiv,      // MISC[5:4]: PCLK = clk / 2^(pdiv+1)
     input  wire [6:0]  man_ctl,   // [0] IOGND [3] WL on [4] CS on [6:5] CGS mode
     input  wire [6:0]  man_src,   // [1:0] SSEL [2] SSEL on, [5:4] USEL [6] USEL on
-    // fgflash_core
-    output wire [15:0] wl,
-    output wire [15:0] cgs,
-    output wire [15:0] cs,
+    // macro drive (decoded with ADDR per bank by fgflash_bank)
+    output wire        cs_on,
+    output wire        c_row,     // CG select: the row of ADDR
+    output wire        c_sec,     //            the sector of ADDR
+    output wire        c_all,     //            all rows
     output wire [7:0]  prg,
     output wire        iognd,
     output reg  [3:0]  ssel,
     output reg  [3:0]  usel,
     output reg         dacd,
     output reg         pclk,
-    output wire [8:0]  atest,
+    output wire        at_on,     // ATEST switch (MISC[3:0]) may be on
     input  wire        vcmp
 );
 
   // ---------------------------------------------------------------- row / column / CG
-  wire        a_on  = g_r | g_p;
-  assign      wl_on = g_m ? man_ctl[3] : a_on;
-  wire        cs_on = g_m ? man_ctl[4] : a_on;
-  wire [15:0] rdec  = 16'd1 << addr[7:4];
-  wire [15:0] cdec  = 16'd1 << addr[3:0];
-  wire [3:0]  sdec  = 4'd1 << addr[7:6];
-  // CG select: the row of ADDR, the sector of ADDR, or all rows
-  wire        c_row = g_m ? (man_ctl[6:5] == 2'd1) : (g_r | g_p | g_e);
-  wire        c_sec = g_m ? (man_ctl[6:5] == 2'd2) : (g_e & e_sec);
-  wire        c_all = g_m ? (man_ctl[6:5] == 2'd3) : (g_e & e_chip);
-
-  assign wl = {16{wl_on}} & rdec;
-  assign cs = {16{cs_on}} & cdec;
-
-  genvar gi;
-  generate
-    for (gi = 0; gi < 16; gi = gi + 1) begin : g_cg
-      assign cgs[gi] = (c_row & rdec[gi]) | (c_sec & sdec[gi/4]) | c_all;
-    end
-  endgenerate
+  wire a_on = g_r | g_p;
+  assign wl_on = g_m ? man_ctl[3] : a_on;
+  assign cs_on = g_m ? man_ctl[4] : a_on;
+  assign c_row = g_m ? (man_ctl[6:5] == 2'd1) : (g_r | g_p | g_e);
+  assign c_sec = g_m ? (man_ctl[6:5] == 2'd2) : (g_e & e_sec);
+  assign c_all = g_m ? (man_ctl[6:5] == 2'd3) : (g_e & e_chip);
 
   assign prg   = {8{o_prg}} & ~data;  // 0 bits of DATA are programmed
   assign iognd = g_m ? man_ctl[0] : ~a_on;
@@ -150,15 +137,14 @@ module fgflash_drv (
     end else begin
       vcmp_m <= vcmp;
       vcmp_q <= vcmp_m;
-      pclk   <= o_pen & ~vcmp_q & tl[{1'b0, misc[5:4]}];
+      pclk   <= o_pen & ~vcmp_q & tl[{1'b0, pdiv}];
     end
   end
 
   // ---------------------------------------------------------------- analog test bus
-  // 0 off, 1..8 IO0..7, 9 VDAC; connected while idle or in manual mode
-  wire [15:0] adec = 16'd1 << misc[3:0];
-  assign atest = {9{idle | g_m}} & adec[9:1];
+  // the MISC[3:0] switch (fgflash_bank) connects while idle or in manual mode
+  assign at_on = idle | g_m;
 
-  wire _unused = &{man_ctl[2:1], man_src[3], adec[15:10], adec[0], 1'b0};
+  wire _unused = &{man_ctl[2:1], man_src[3], 1'b0};
 
 endmodule

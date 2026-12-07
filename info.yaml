@@ -3,7 +3,7 @@ project:
   title:        "Floating-gate flash memory"      # Project title
   author:       "rhgndf"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "256-byte single-poly floating-gate flash (CHE program, FN erase with on-chip pump) behind an I2C controller with every parameter exposed"      # One line description of what your project does
+  description:  "512-byte single-poly floating-gate flash (two 256-byte banks; CHE program, FN erase with on-chip pumps) behind an I2C controller with every parameter exposed"      # One line description of what your project does
   language:     "Mixed"   # Verilog controller + custom analog macro (fgflash_core)
   clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -28,6 +28,7 @@ project:
     - "fgflash_seq.v"
     - "fgflash_drv.v"
     - "fgflash_lreg.v"
+    - "fgflash_bank.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).

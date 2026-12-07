@@ -1,6 +1,6 @@
 ## How it works
 
-A 2048-bit (256-byte) **floating-gate flash memory** built from ordinary
+A 4096-bit (512-byte) **floating-gate flash memory** built from ordinary
 GF180MCU devices, with an I2C controller that exposes every program, erase and
 read parameter, so the chip is also a test bench for flash physics.
 
@@ -22,18 +22,21 @@ transistor (gate = word line WL). Pitch 1.70 x 7.49 um.
 Rows 0-7 use an N+ tunnel capacitor, rows 8-15 a P+ one (different barrier
 height and erase speed): a built-in experiment.
 
-**Array.** 16 rows x 128 columns. Byte address `A[7:0]`: row `A[7:4]`, column
-`A[3:0]`; bit `i` of each byte lives in IO group `i`. A row is a 16-byte page,
-4 rows are a sector.
+**Array.** Two banks, each a separate analog macro with 16 rows x 128
+columns (256 bytes). The `BANK` register (0x13) selects the bank; the other
+one is parked and keeps its data. Byte address `A[7:0]` inside the bank:
+row `A[7:4]`, column `A[3:0]`; bit `i` of each byte lives in IO group `i`. A
+row is a 16-byte page, 4 rows are a sector.
 
-**Analog macro** `fgflash_core` (320 x 204 um, Metal1-3): the array, 16 row
-drivers (CG switch between two selectable sources), 8 column groups (column
-mux, sense amp, program switch, test-bus switch), the VCG source selector,
+**Analog macro** `fgflash_core` (320 x 204 um, Metal1-3, one per bank): the
+array, 16 row drivers (CG switch between two selectable sources), 8 column
+groups (column mux, sense amp, program switch, test-bus switch), the VCG
+source selector,
 a pulse-density DAC with a two-pole RC filter (0..5 V), the erase pump with
 its 10 Mohm VEE/4 divider and comparator, and the sense bias. VAPWR (5 V)
 supplies the high-voltage switches, the DAC and the pump input.
 
-**Controller** (standard cells, about 27k um^2): I2C slave at 7-bit address
+**Controller** (standard cells, about 27k um^2 with both bank decoders): I2C slave at 7-bit address
 **0x20**, register file, and a sequencer for READ, PROGRAM (with verify and
 retries), ERASE_ROW / ERASE_SECTOR / ERASE_CHIP and two manual modes that
 apply any combination of the macro's controls. Full reference:
@@ -57,14 +60,17 @@ D0 D1 .. P` reads (auto-increment, except on MEM at 0x05).
 4. Read back: `ADDR` = 0x00, then read `MEM` (0x05) repeatedly; each read
    senses the next byte (the controller stretches SCL while it senses).
    Or write `CMD` = 0x01 and read `DATA`.
-5. Experiments: sweep `VPROG` (0x0A), `VERASE` (0x0B), `TPULSE` (0x0C),
+5. Bank 1: write `BANK` (0x13) = 0x01 while idle; all commands and `MEM`
+   then act on the second macro. Write 0x00 to return to bank 0.
+6. Experiments: sweep `VPROG` (0x0A), `VERASE` (0x0B), `TPULSE` (0x0C),
    `SENSE` (0x0E: reference current and bit-line clamp) and `VREAD` (0x08).
    Reading a byte at several `VREAD` values gives the threshold distribution
    of its cells.
 
-Analog pins: `ua[0]` can be selected (`MAN_SRC`) as an external CG voltage in
-manual mode; `ua[1]` is an analog test bus (`MISC[3:0]`) that shows one IO
-line or the DAC output (VDAC). Leave them open if unused.
+Analog pins (shared by both banks, only the selected bank connects):
+`ua[0]` can be selected (`MAN_SRC`) as an external CG voltage in manual mode;
+`ua[1]` is an analog test bus (`MISC[3:0]`) that shows one IO line or the DAC
+output (VDAC). Leave them open if unused.
 
 `uo[7:0]` shows live status: busy, err, VCMP, pump on, read enable, program,
 WL on and the DAC bitstream.

@@ -16,6 +16,7 @@ module fgflash_regs (
     // readable values (flip-flops / live signals)
     input  wire [7:0] status,
     input  wire [7:0] addr,
+    input  wire       bank,
     input  wire [7:0] data,
     input  wire [3:0] pulses,
     input  wire [7:0] dout,
@@ -25,6 +26,7 @@ module fgflash_regs (
     output wire       w_addr,
     output wire       w_data,
     output wire       w_mem,
+    output wire       w_bank,
     // configuration
     output wire [7:0] vread,
     output wire [7:0] vvfy,
@@ -39,14 +41,15 @@ module fgflash_regs (
     output wire [6:0] man_src   // [1:0] SSEL [2] SSEL on, [5:4] USEL [6] USEL on
 );
 
-  // one-hot write enables (registers 0x02..0x12)
-  wire [18:0] we = {19{wr_q}} & (19'd1 << ptr);
+  // one-hot write enables (registers 0x02..0x13)
+  wire [19:0] we = {20{wr_q}} & (20'd1 << ptr);
   wire _unused = &{we[1:0], we[7:6], 1'b0};
 
   assign w_cmd  = we[5'h02];
   assign w_addr = we[5'h03];
   assign w_data = we[5'h04];
   assign w_mem  = we[5'h05];
+  assign w_bank = we[5'h13];
 
   fgflash_lreg #(8, 8'h66) r_vread  (rst_n, we[5'h08], wdata,      vread);
   fgflash_lreg #(8, 8'h80) r_vvfy   (rst_n, we[5'h09], wdata,      vvfy);
@@ -73,6 +76,7 @@ module fgflash_regs (
       5'h05: rdata = data;                     // MEM (I2C waits until valid)
       5'h06: rdata = {4'b0000, pulses};
       5'h07: rdata = dout;                     // RAW
+      5'h13: rdata = {7'b0000000, bank};       // BANK
       default: rdata = 8'h00;
     endcase
   end

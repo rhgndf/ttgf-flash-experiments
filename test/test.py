@@ -13,7 +13,7 @@ from i2c_master import I2CMaster
 
 # register map (docs/registers.md)
 ID, STATUS, CMD, ADDR, DATA, MEM, PULSES, RAW = range(8)
-VREAD, VVFY, VPROG, VERASE, TPULSE, TREAD, SENSE, MODE, MISC, MAN_CTL, MAN_SRC = range(0x08, 0x13)
+VREAD, VVFY, VPROG, VERASE, TPULSE, TREAD, SENSE, MODE, MISC, MAN_CTL, MAN_SRC, BANK = range(0x08, 0x14)
 
 # STATUS bits
 ST_BUSY, ST_ERR, ST_VCMP, ST_PEN = 0x01, 0x02, 0x08, 0x10
@@ -34,7 +34,8 @@ class Env:
         self.dut = dut
         self.period_ns = period_ns
         self.i2c = i2c
-        self.core = dut.user_project.u_core
+        self.cores = [dut.user_project.u_core0, dut.user_project.u_core1]
+        self.core = self.cores[0]          # BANK = 0 after reset
 
     async def wr(self, ptr, *data):
         await self.i2c.write_regs(ptr, list(data))
@@ -94,7 +95,7 @@ class Env:
         return await self.i2c.read_regs(MEM, n)
 
     def violations(self):
-        return int(self.core.violations.value)
+        return sum(int(c.violations.value) for c in self.cores)
 
     def check_rules(self):
         assert self.violations() == 0, f"{self.violations()} macro rule violations"
@@ -108,18 +109,20 @@ async def setup(dut, period_ns=20, i2c_hz=1_000_000):
     dut.uio_ext.value = 0
     dut.scl_m.value = 1
     dut.sda_m.value = 1
-    core = dut.user_project.u_core
-    core.check_en.value = 0
-    core.reinit.value = 1          # fresh erased array for every test
+    cores = [dut.user_project.u_core0, dut.user_project.u_core1]
+    for core in cores:
+        core.check_en.value = 0
+        core.reinit.value = 1      # fresh erased arrays for every test
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 5)
     env = Env(dut, period_ns, I2CMaster(dut, i2c_hz))
-    core.bbm_min_ns.value = 1.5 * period_ns
-    core.violations.value = 0
-    core.reinit.value = 0
-    core.check_en.value = 1
+    for core in cores:
+        core.bbm_min_ns.value = 1.5 * period_ns
+        core.violations.value = 0
+        core.reinit.value = 0
+        core.check_en.value = 1
     return env
 
 
@@ -138,7 +141,7 @@ async def register_checks(env):
     # readable registers after reset (MEM (0x05) is skipped: reading it senses memory)
     assert await env.rd(0x00, 5) == [0xF1, 0x00, 0x00, 0x00, 0xFF]
     assert await env.rd(PULSES, 2) == [0x00, 0x00]
-    # configuration registers are write-only (read 0), as are 0x13..0x1F
+    # configuration registers are write-only (read 0), BANK is 0, 0x14..0x1F read 0
     assert await env.rd(0x08, 24) == [0] * 24
     # reset values that are visible on the macro pins
     assert int(core.IREF.value) == 0x7 and int(core.CLMP.value) == 0x3
@@ -163,9 +166,9 @@ async def register_checks(env):
     assert int(core.ATEST.value) == onehot(8, 9)
     await env.wr(MISC, 0x00)
     assert int(core.ATEST.value) == 0
-    # unimplemented addresses read 0 and ignore writes
-    await env.wr(0x13, 0xAA, 0x55)
-    assert await env.rd(0x13, 2) == [0, 0]
+    # BANK keeps bit 0 only; unimplemented addresses read 0 and ignore writes
+    await env.wr(BANK, 0xAA, 0x55)
+    assert await env.rd(BANK, 2) == [0, 0]
     assert await env.rd(ADDR, 2) == [a, d]
 
     # wrong address is NACKed, bus still works afterwards
@@ -350,6 +353,60 @@ async def test_erase_chip(dut):
     env.check_rules()
 
 
+def idle_drive_errors(core):
+    """Inputs of a macro that differ from the idle drive of an unselected bank."""
+    exp = dict(WL=0, CGS=0, CS=0, PRG=0, IOGND=1, RDEN=0, SSEL=1, USEL=1,
+               PEN=0, PCLK=0, PDIS=1, ATEST=0)
+    return {k: int(getattr(core, k).value) for k in exp if int(getattr(core, k).value) != exp[k]}
+
+
+@cocotb.test()
+async def test_banks(dut):
+    """BANK selects the macro; the other bank sees the idle drive and keeps its data."""
+    env = await setup(dut)
+    c0, c1 = env.cores
+    bad = []
+
+    async def watch(core):
+        while True:
+            await RisingEdge(dut.clk)
+            if errs := idle_drive_errors(core):
+                bad.append((get_sim_time("ns"), errs))
+
+    assert await env.rd(BANK) == 0
+    await env.program(0x42, 0xA5)
+    await env.wr(MISC, 0x25)                  # ATEST = IO4, follows the bank
+    assert int(c0.ATEST.value) == onehot(4, 9) and int(c1.ATEST.value) == 0
+    await env.wr(MISC, 0x00)
+
+    await env.wr(BANK, 0xFF)
+    assert await env.rd(BANK) == 0x01
+    w = cocotb.start_soon(watch(c0))
+    assert await env.read_byte(0x42) == 0xFF  # bank 1 is still erased
+    await env.program(0x42, 0x3C)
+    await env.program(0x43, 0x00)
+    assert await env.mem_read(0x41, 4) == [0xFF, 0x3C, 0x00, 0xFF]
+
+    # BANK is ignored while busy (erase of row 4 in bank 1)
+    await env.wr(TPULSE, FAST_TPULSE)
+    await env.wr(MODE, ERASE_MODE)
+    await env.wr(ADDR, 0x40)
+    await env.cmd(C_ERASE_ROW)
+    assert env.busy()
+    await env.wr(BANK, 0x00)
+    assert await env.rd(BANK) == 0x01
+    await env.wait_idle()
+    assert (await env.status()) & ST_ERR == 0
+    assert await env.mem_read(0x40, 4) == [0xFF] * 4
+    w.kill()
+    assert not bad, f"bank 0 inputs left the idle drive: {bad[:3]}"
+
+    await env.wr(BANK, 0x00)
+    assert await env.read_byte(0x42) == 0xA5  # bank 0 kept its data
+    assert idle_drive_errors(c1) == {}
+    env.check_rules()
+
+
 @cocotb.test()
 async def test_pump_regulation(dut):
     """Erase pump: PCLK = clk / 2^(div+1), VEE regulated at 4 x VDAC(VERASE)."""
@@ -528,20 +585,20 @@ async def test_manual(dut):
 
 @cocotb.test()
 async def test_dac(dut):
-    """Pulse-density DAC: density of DACD equals code/256; VDAC follows."""
+    """Pulse-density DAC: density of DACD equals code/256; VDAC follows in both banks."""
     env = await setup(dut)
-    up = dut.user_project
     for code in [0x00, 0x01, 0x40, 0x9A, 0xC3, 0xFF]:
         await env.wr(VREAD, code)
         await Timer(20, unit="us")
         ones = 0
         for _ in range(1024):
             await RisingEdge(dut.clk)
-            ones += int(up.u_core.DACD.value)
+            ones += int(env.core.DACD.value)
         assert ones == 4 * code, f"code {code:#04x}: {ones} ones in 1024 clocks"
-        v = float(env.core.vdac.value)
         exp = 5000.0 * code / 256
-        assert abs(v - exp) < 60, f"code {code:#04x}: VDAC {v:.0f} mV, expected {exp:.0f}"
+        for core in env.cores:
+            v = float(core.vdac.value)
+            assert abs(v - exp) < 60, f"code {code:#04x}: VDAC {v:.0f} mV, expected {exp:.0f}"
     env.check_rules()
 
 

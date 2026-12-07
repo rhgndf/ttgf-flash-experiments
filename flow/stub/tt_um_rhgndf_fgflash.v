@@ -1,11 +1,11 @@
 /*
  * Stub top level for exercising the hardening flow before the real
  * controller (src/project.v, src/fgflash_ctrl.v) exists. Same ports and the
- * same macro instance (u_core) as the real design.
+ * same macro instances (banks u_core0, u_core1) as the real design.
  *
  * A 96-bit shift register (12 x 8 bit, loaded from ui_in on uio_in[0]) drives
- * the 85 macro inputs; a small counter makes PCLK/DACD. DOUT/VCMP go out on
- * uo_out/uio_out.
+ * the 85 inputs of both macros; a small counter makes PCLK/DACD. DOUT/VCMP of
+ * the bank picked by sr[87] go out on uo_out/uio_out.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -51,7 +51,12 @@ module tt_um_rhgndf_fgflash (
     end
   end
 
-  fgflash_core u_core (
+  wire [7:0] dout0, dout1;
+  wire       vcmp0, vcmp1;
+  assign dout = sr[87] ? dout1 : dout0;
+  assign vcmp = sr[87] ? vcmp1 : vcmp0;
+
+  fgflash_core u_core0 (
 `ifdef USE_POWER_PINS
       .VDPWR(VDPWR),
       .VAPWR(VAPWR),
@@ -72,8 +77,35 @@ module tt_um_rhgndf_fgflash (
       .PCLK (cnt[sr[76:74]]),
       .PDIS (sr[77]),
       .ATEST(sr[86:78]),
-      .DOUT (dout),
-      .VCMP (vcmp),
+      .DOUT (dout0),
+      .VCMP (vcmp0),
+      .UA0  (ua[0]),
+      .UA1  (ua[1])
+  );
+
+  fgflash_core u_core1 (
+`ifdef USE_POWER_PINS
+      .VDPWR(VDPWR),
+      .VAPWR(VAPWR),
+      .VGND (VGND),
+`endif
+      .WL   (sr[15:0]),
+      .CGS  (sr[31:16]),
+      .CS   (sr[47:32]),
+      .PRG  (sr[55:48]),
+      .IOGND(sr[56]),
+      .RDEN (sr[57]),
+      .IREF (sr[61:58]),
+      .CLMP (sr[63:62]),
+      .SSEL (sr[67:64]),
+      .USEL (sr[71:68]),
+      .DACD (cnt[0] ^ sr[72]),
+      .PEN  (sr[73]),
+      .PCLK (cnt[sr[76:74]]),
+      .PDIS (sr[77]),
+      .ATEST(sr[86:78]),
+      .DOUT (dout1),
+      .VCMP (vcmp1),
       .UA0  (ua[0]),
       .UA1  (ua[1])
   );
@@ -82,6 +114,6 @@ module tt_um_rhgndf_fgflash (
   assign uio_out = {vcmp_q, sr[95:89]};
   assign uio_oe  = {1'b1, 7'b0};
 
-  wire _unused = &{ena, uio_in[7:2], sr[88:87], 1'b0};
+  wire _unused = &{ena, uio_in[7:2], sr[88], 1'b0};
 
 endmodule

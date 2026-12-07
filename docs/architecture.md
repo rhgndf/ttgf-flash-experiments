@@ -8,11 +8,21 @@ tunnelling. A digital controller exposes the array over I2C (7-bit address
 doubles as a flash-physics experiment platform.
 
 Tile: analog 2x2 (693.28 x 325.36 um), `uses_vapwr: true`, 2 analog pins.
-The analog hard macro `fgflash_core` (320.32 x 203.84 um) sits at the bottom
-left of the tile, right above ua[0]/ua[1]; the synthesized controller (about
-27k um^2 after synthesis, 33k um^2 with clock tree, buffers and taps) uses the
-rows above and to the right of it. In a 1x2 tile only ~37k um^2 of rows remain
-above the macro, too little to place and route the controller.
+Two instances of the analog hard macro `fgflash_core` (320.32 x 203.84 um,
+256 bytes each) sit side by side along the bottom edge: `u_core0` at x 4.48,
+its UA0/UA1 pins right above ua[0]/ua[1], and `u_core1` mirrored (FN) at
+x 369.04, flush with the right edge of the core. The BANK register selects
+the macro the controller drives; ua[0] and ua[1] are shared. The synthesized
+controller (about 22k um^2 after synthesis) sends one encoded bus (ADDR,
+WL / CS on, CG mode, source selects, ATEST select) to both banks; a small
+decoder per bank (`fgflash_bank`, about 2.3k um^2) expands it into that
+macro's 94 one-hot pins, or into the idle drive when the bank is not
+selected, so only ~46 nets cross the tile. The logic uses the rows above the
+macros and in the gap between them. The
+design first targeted a 1x2 tile, but only ~37k um^2 of rows remain there
+above one macro, too little to place and route the controller; the 2x2 tile
+it needs has room for the second macro, which doubles the capacity to 512
+bytes.
 
 The controller (registers, commands, timing) is specified in
 [`registers.md`](registers.md); this file covers the cell, the macro and the
@@ -58,8 +68,8 @@ whose 1 um minimum width would double the tunnel area); erase relies on holes fr
 band-to-band generation at the N+ edges to invert the surface, and on the N+
 overlap regions. Rows 0-7 are variant n, rows 8-15 variant p.
 
-Array: 16 rows x 128 columns = 2048 bits = 256 bytes, with a VSS strap every
-16 columns. Byte address `A[7:0]`: `row = A[7:4]`, `column-in-group = A[3:0]`;
+Array (per macro): 16 rows x 128 columns = 2048 bits = 256 bytes, with a VSS
+strap every 16 columns; two macros make 4096 bits = 512 bytes. Byte address `A[7:0]`: `row = A[7:4]`, `column-in-group = A[3:0]`;
 bit `i` of a byte lives in IO group `i` (columns `16i .. 16i+15`). One row = 16
 bytes = one *page*; a *sector* is 4 rows (sectors 0-1 variant n, 2-3 variant p).
 
@@ -168,6 +178,23 @@ the array and over the divider; the top level's Metal4 stripes drop Via3 onto
 them. Everything that is not wired by construction is connected by the grid
 router in `analog/gen/router.py`. `analog/gen/macro.py OUTDIR` regenerates the
 GDS and the reference netlist and runs DRC and LVS.
+
+Tile floorplan (die coordinates, um):
+
+```
+ y 325.4 ┌──────────────────────────────── digital pins (top edge) ──────────────────────┐
+         │ std-cell rows: controller (I2C, registers, sequencer), one decoder per bank   │
+ y 213.9 │  ┌──────────────────────────┐            ┌──────────────────────────┐         │
+         │  │ u_core0 (bank 0)         │  std-cell  │ u_core1 (bank 1)         │         │
+         │  │ fgflash_core, N          │    rows    │ fgflash_core, mirrored   │         │
+   y 5.0 │  └──────────────────────────┘            └──────────────────────────┘         │
+   y 0   └──────────────── ua[1] (x 266) ─ ua[0] (x 309) ───────────────────────────────┘
+            x 4.5                  x 324.8       x 369.0                  x 689.4
+```
+
+The tile's PDN is vertical Metal4: VDPWR/VGND pairs every 40 um and VAPWR
+every 80 um across the whole core, crossing both macros. A horizontal Metal3
+VAPWR strap in the top row ties the VAPWR stripes of the two macros together.
 
 ## Experiment notes (from the literature survey)
 

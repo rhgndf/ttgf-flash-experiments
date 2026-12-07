@@ -26,7 +26,7 @@ import os
 import sys
 
 from autocell import label as label_stack
-from bitcell import P, array as fg_array, array_netlist
+from bitcell import P, array as fg_array, array_netlist, label_array
 from blocks import (GROUP_W, VCG_CH, bias, cmp, colgrp, dacls, pdiode, pumpdrv,
                     vcgsel)
 from cells5v import RD_TRACKS, RD_W, row_driver2, row_driver2_netlist
@@ -136,6 +136,9 @@ class Macro:
         p = P()
         self.p = p
         arr, info = fg_array(self.ly, p, 16, 128, tun="nnnnpppp")
+        # net names inside the array cell: without them LVS has to match 2048
+        # identical bits by topology alone (and never finishes)
+        label_array(arr, p, info, 16, 128)
         self.ai = info
         self.put(arr, AX0, YA0)
         self.ax1 = AX0 + info["width"]
