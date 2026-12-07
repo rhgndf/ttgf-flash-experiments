@@ -7,9 +7,12 @@ tunnelling. A digital controller exposes the array over I2C (7-bit address
 **0x20**) and makes every program/erase/read parameter a register, so the chip
 doubles as a flash-physics experiment platform.
 
-Tile: analog 1x2 (328.72 x 325.36 um), `uses_vapwr: true`, 2 analog pins.
-The analog hard macro `fgflash_core` (320.32 x 203.84 um) sits at the bottom of
-the tile; the synthesized controller fills the rows above it.
+Tile: analog 2x2 (693.28 x 325.36 um), `uses_vapwr: true`, 2 analog pins.
+The analog hard macro `fgflash_core` (320.32 x 203.84 um) sits at the bottom
+left of the tile, right above ua[0]/ua[1]; the synthesized controller (about
+27k um^2 after synthesis, 33k um^2 with clock tree, buffers and taps) uses the
+rows above and to the right of it. In a 1x2 tile only ~37k um^2 of rows remain
+above the macro, too little to place and route the controller.
 
 The controller (registers, commands, timing) is specified in
 [`registers.md`](registers.md); this file covers the cell, the macro and the

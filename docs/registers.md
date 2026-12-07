@@ -3,13 +3,17 @@
 This file describes what the RTL in `src/` does, bit by bit.
 `docs/architecture.md` covers the bitcell, the macro and the analog periphery.
 
-The controller is sized for the tile: about 23.6k um^2 of GF180 standard
-cells (see [Area](#area)). Several features of the first version were removed
-or simplified to get there; they are listed under
-[Removed and simplified features](#removed-and-simplified-features).
+The controller was first sized for a 1x2 tile: about 23.6k um^2 of GF180
+standard cells (see [Area](#area)). Several features of the first version
+were removed or simplified to get there; they are listed under
+[Removed and simplified features](#removed-and-simplified-features). The 1x2
+tile still proved too small to place and route it, so the design uses a 2x2
+tile.
 
 Conventions:
-* `clk` is the TT clock, designed for 50 MHz and verified at 10 MHz.
+* `clk` is the TT clock, designed for 50 MHz and verified at 10 MHz. The
+  hardened design meets 50 MHz at the typical corner (+8 ns slack); at the
+  slow corner (ss, 125 C, 3.0 V) its limit is about 43 MHz.
 * A "clock" means one `clk` period. Times in brackets assume 50 MHz.
 * `T(x)` is the pulse-time encoding:
   `T(x) = (x[5:0] + 1) << (4 * x[7:6])` clocks, i.e. 1..64 ticks of 1, 16,

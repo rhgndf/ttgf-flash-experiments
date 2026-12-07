@@ -21,3 +21,6 @@ __pycache__/
 
 # hardening flow
 flow/tt-support-tools/
+
+# Claude Code worktrees
+.claude/

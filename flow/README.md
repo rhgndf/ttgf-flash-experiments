@@ -3,17 +3,19 @@
 Builds `gds/tt_um_rhgndf_fgflash.gds`, `lef/tt_um_rhgndf_fgflash.lef` and
 `verilog/gl/tt_um_rhgndf_fgflash.v` for the Tiny Tapeout GF180 shuttle: the
 analog hard macro `fgflash_core` plus the synthesized controller, in the
-**analog 1x2 tile with VAPWR** (`tt_analog_1x2_pgvaa.def`, 328.72 x 325.36 um,
+**analog 2x2 tile with VAPWR** (`tt_analog_2x2_pgvaa.def`, 693.28 x 325.36 um,
 supplies VDPWR (std cells), VAPWR (macro only), VGND; analog pins ua[0], ua[1]).
 Note: `docs/architecture.md` assumes VAPWR = 5.0 V; TT's product facts
 (tt-support-tools `docs/product/facts.yaml`) list VAPWR as "3.3 V, adjustable
 up to VIO", so confirm the GF180 VAPWR level with TT.
 
-Status with the stub RTL and stub macro (run `t1`): TT precheck 13/13 pass,
-`analog/drc.py` 0 violations, route/Magic DRC 0, antenna 0, LVS
-(`lvs_check.py`) match, setup/hold met at all 9 corners (20 ns clock).
-Std-cell rows (above the macro) hold ~49,700 um^2; the stub logic (112 flops)
-uses 16,500 um^2 of it (33%).
+Status of the committed result (`flow/harden.sh --rtl src --macro real`, run
+`real2`, real `fgflash_core` macro): route DRC 0, Magic DRC 0 (DEF/LEF view),
+antenna 0, LVS (`lvs_check.py`) match, hold met at all 9 corners. Setup at the
+20 ns (50 MHz) clock: +8.2 ns at the typical corners (the PDK's signoff
+corners, `TIMING_VIOLATION_CORNERS = *tt*`), +11.4 ns fast, -2.8 ns at
+ss/125 C/3.0 V (there the limit is ~43 MHz). Std cells (incl. taps, fill
+excluded) use 26% of the ~153k um^2 of rows; the macro is 65k um^2.
 
 ```
 flow/harden.sh                    # stub RTL + stub macro (default)
@@ -42,10 +44,10 @@ and `gf180mcu_fd_io`); yosys, openroad, magic, netgen, klayout on `PATH`.
 |------|-----|
 | macro | `--macro stub`: `analog/gen/macro_stub.py` writes `analog/build/fgflash_core.gds`. `--macro real`: uses `$MACRO_GDS` (default `analog/build/fgflash_core.gds`) untouched. Either way `analog/gen/lef_from_gds.py` re-derives `fgflash_core.lef` from the GDS (pin directions from `flow/stub/fgflash_core.v`), so GDS and LEF cannot disagree. |
 | RTL | `--rtl stub`: `flow/stub/tt_um_rhgndf_fgflash.v`; `--rtl src`: `source_files` of `info.yaml`. The macro blackbox `flow/stub/fgflash_core.v` is given to Yosys as the macro's `vh` view, never as RTL; the flow refuses a source that defines `module fgflash_core`. |
-| floorplan | die area and all signal pins from `flow/def/tt_analog_1x2_pgvaa.def` (copy of tt-support-tools `tech/gf180mcuD/def/analog/`). Macro placed (`MACROS.instances`) at the bottom, horizontally centred on the 0.56 um grid: **(14.56, 5.04)** for a 300 um wide macro. Rows under the macro are cut with a 5 um halo; side slivers < 20 um get no rows (halo widened automatically). |
-| PDN | `flow/pdn_cfg.tcl`: only vertical **Metal4** stripes, 2.4 um wide, core height (y 3.62 .. 321.74): VDPWR/VGND pairs every 40 um (VDPWR centres x = 13.36 + 40k, VGND = 17.76 + 40k, k = 0..7) on the std-cell rails, and **VAPWR** every 80 um (x = 33.36, 113.36, 193.36, 273.36). All stripes run over the macro; a macro grid drops Via3 arrays wherever a stripe crosses the macro's Metal3 power strap of the same net. All stripes are the design's power pins. No Metal5. |
+| floorplan | die area and all signal pins from `flow/def/tt_analog_2x2_pgvaa.def` (copy of tt-support-tools `tech/gf180mcuD/def/analog/`). Macro placed (`MACROS.instances`) at the bottom left, where it would be centred in a 1x2 tile (on the 0.56 um grid): **(4.48, 5.04)** for the 320.32 um wide macro, so its UA0/UA1 pins sit above ua[0]/ua[1] (same x in the 1x2 and 2x2 templates). Rows under the macro are cut with a 5 um halo; side slivers < 20 um get no rows (halo widened automatically). |
+| PDN | `flow/pdn_cfg.tcl`: only vertical **Metal4** stripes, 2.4 um wide, core height: VDPWR/VGND pairs every 40 um (VDPWR centres x = 13.36 + 40k, VGND = 17.76 + 40k, k = 0..16) on the std-cell rails, and **VAPWR** every 80 um (x = 33.36 + 80k, k = 0..8). All stripes run over the macro; a macro grid drops Via3 arrays wherever a stripe crosses the macro's Metal3 power strap of the same net. All stripes are the design's power pins. No Metal5. |
 | routing | max layer Metal4, no Metal4 signal routing over the macro (`ROUTING_OBSTRUCTIONS`, the PDN still crosses it). UA0/UA1 are ordinary nets `ua[0]`/`ua[1]`: the router drops a short Metal4/Via3 stub from the ua pin at the die edge to the macro pin right above it. |
-| signoff | LibreLane's checks (route DRC, Magic DRC, antenna, STA corners, IR drop) plus LVS: Netgen.LVS when `netgen` is Open Circuit Design's netgen, else `flow/lvs_check.py` (see workarounds). KLayout DRC (`--drc`) and the TT precheck (`--precheck`) on the result. |
+| signoff | LibreLane's checks (route DRC, Magic DRC on the DEF/LEF view with the macro as an abstract (`MAGIC_DRC_USE_GDS: false`; the macro GDS is signed off with the KLayout deck), antenna, STA corners, IR drop) plus LVS: Netgen.LVS when `netgen` is Open Circuit Design's netgen, else `flow/lvs_check.py` (see workarounds). KLayout DRC (`--drc`) and the TT precheck (`--precheck`) on the result. |
 | outputs | `final/gds`, `final/lef` (Magic, pin-only), powered netlist + appended macro blackbox (with power pins) -> `gds/`, `lef/`, `verilog/gl/`. |
 
 ## Requirements for the real `fgflash_core` macro
@@ -54,11 +56,12 @@ The stub (`analog/gen/macro_stub.py`) is the reference; anything that satisfies
 the following drops in with `flow/harden.sh --rtl src --macro real`.
 
 1. **Cell / boundary**: top cell `fgflash_core`, `PR_bndry` (0/0) rectangle
-   from (0, 0) to (W, H); no shape outside it. Default budget **W x H = 300 x
-   175 um** (max: W <= 321 um; H such that the controller still fits above:
-   rows start at y = macro top + 5 um). If W or H change, nothing else needs
-   editing (the flow reads SIZE from the LEF and recentres), but keep W a
-   multiple of 1.12 um so the logic pins stay on the routing grid.
+   from (0, 0) to (W, H); no shape outside it. The real macro is **320.32 x
+   203.84 um** (W <= 321 um keeps the UA pins above ua[0]/ua[1]; rows start at
+   y = macro top + 5 um and to the right of the macro). If W or H change,
+   nothing else needs editing (the flow reads SIZE from the LEF and places the
+   macro), but keep W a multiple of 1.12 um so the logic pins stay on the
+   routing grid.
 2. **Layers**: Metal1-Metal3 (and everything below) only. **No Metal4, no
    Metal5, no Via3** anywhere in the macro: Metal4 belongs to the top-level
    PDN stripes that cross the macro at the x positions above, and the
@@ -75,9 +78,11 @@ the following drops in with `flow/harden.sh --rtl src --macro real`.
      and at least 1.12 um apart (stub: 2.24 um pitch). Inputs see 3.3 V logic
      from the std cells; outputs must drive a std-cell input (a few fF + wire).
    * **UA0 / UA1**: Metal3, on the **bottom edge** (touching y = 0), ~3 um
-     wide, centred at macro x = **294.84** (UA0) and **251.16** (UA1) so they
-     sit right above ua[0] (die x 309.40) and ua[1] (die x 265.72). Other x
-     positions work but make the router jog.
+     wide, centred at macro x = (die x of the ua pin) - MACRO_X: for the real
+     macro (MACRO_X = 4.48) **304.92** (UA0) and **261.24** (UA1), right above
+     ua[0] (die x 309.40) and ua[1] (die x 265.72); for the 300 um stub
+     (MACRO_X = 14.56) 294.84 and 251.16. Other x positions work but make the
+     router jog.
    * **Power**: VDPWR, VAPWR, VGND as horizontal **Metal3 straps** that span
      the macro width (stub: x 1 .. W-1, 5 um tall, one set near the bottom and
      one near the top). Each strap must be >= 2.6 um tall (room for a Via3

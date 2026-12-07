@@ -1,4 +1,4 @@
-# PDN for tt_um_rhgndf_fgflash (TT GF180 analog 1x2 tile with VAPWR).
+# PDN for tt_um_rhgndf_fgflash (TT GF180 analog 2x2 tile with VAPWR).
 #
 # Everything is vertical Metal4 (Metal5 is reserved for the TT chip grid):
 #   * VDPWR/VGND stripe pairs at PAIR_PITCH, tied to the Metal1 std cell rails

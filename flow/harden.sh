@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Harden tt_um_rhgndf_fgflash: analog macro fgflash_core + synthesized logic,
-# TT GF180 analog 1x2 tile with VAPWR. See flow/README.md.
+# TT GF180 analog 2x2 tile with VAPWR. See flow/README.md.
 #
 # usage: flow/harden.sh [options]
 #   --rtl stub|src     RTL to harden (default: stub, or $RTL)
@@ -120,9 +120,10 @@ esac
 # the LEF is always re-derived from the GDS, so the two can never disagree
 "$PYTHON" "$REPO/analog/gen/lef_from_gds.py" "$MACRO_GDS" -c $MACRO_NAME -v "$MACRO_BB" -o "$MACRO_LEF"
 
-# placement: bottom of the tile, horizontally centred, on the 0.56 um grid.
-# The defaults put UA0/UA1 of the stub (macro x 294.84 / 251.16) right above
-# ua[0]/ua[1] (die x 309.40 / 265.72).
+# placement: bottom left of the tile, on the 0.56 um grid, where it would be
+# centred in a 1x2 tile: ua[0]/ua[1] (die x 309.40 / 265.72) are at the same
+# place in the 1x2 and 2x2 templates, and the macro's UA0/UA1 pins are drawn
+# right above them for this offset (x 4.48 for the 320.32 um wide macro).
 read -r MW MH < <("$PYTHON" - "$MACRO_LEF" <<'EOF'
 import re, sys
 m = re.search(r"SIZE\s+(\S+)\s+BY\s+(\S+)", open(sys.argv[1]).read())
@@ -174,7 +175,7 @@ cfg["ROUTING_OBSTRUCTIONS"] = [["Metal4", x, y, round(x + mw, 3), round(y + mh, 
 # pair, so pdngen would add short "channel repair" stripes there, which end up
 # as power pins that do not span the tile height (precheck failure). Widen the
 # macro halo so such slivers get no rows at all.
-core_x0, core_x1 = 3.36, 328.72 - 3.36
+core_x0, core_x1 = 3.36, cfg["DIE_AREA"][2] - 3.36
 hx = cfg.get("FP_MACRO_HORIZONTAL_HALO", 5)
 for gap in (x - core_x0, core_x1 - (x + mw)):
     if 0 < gap < 20:

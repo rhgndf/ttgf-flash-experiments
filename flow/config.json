@@ -1,5 +1,5 @@
 {
-  "//": "LibreLane config for tt_um_rhgndf_fgflash (TT GF180 analog 1x2 + VAPWR).",
+  "//": "LibreLane config for tt_um_rhgndf_fgflash (TT GF180 analog 2x2 + VAPWR).",
   "//": "Run through flow/harden.sh, which sets VERILOG_FILES and the macro views/placement.",
   "//": "Base: TT's src/config.json + tt-support-tools GF180MCUDTech.librelane_config.",
 
@@ -12,10 +12,10 @@
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
 
-  "//": "---- tile: TT analog 1x2 with VAPWR (pins + die area from the DEF template)",
+  "//": "---- tile: TT analog 2x2 with VAPWR (pins + die area from the DEF template)",
   "FP_SIZING": "absolute",
-  "DIE_AREA": [0, 0, 328.72, 325.36],
-  "FP_DEF_TEMPLATE": "dir::def/tt_analog_1x2_pgvaa.def",
+  "DIE_AREA": [0, 0, 693.28, 325.36],
+  "FP_DEF_TEMPLATE": "dir::def/tt_analog_2x2_pgvaa.def",
   "TOP_MARGIN_MULT": 1,
   "BOTTOM_MARGIN_MULT": 1,
   "LEFT_MARGIN_MULT": 6,
@@ -63,6 +63,8 @@
   "DESIGN_REPAIR_BUFFER_OUTPUT_PORTS": false,
   "GRT_ALLOW_CONGESTION": true,
   "RUN_CTS": true,
+  "//": "Magic DRC on DEF/LEF: the analog macro is a LEF abstract there. Its GDS is signed off with the KLayout deck (analog/drc.py, TT precheck); Magic's GF180 deck misreads its tunnel varactors and shared island contacts.",
+  "MAGIC_DRC_USE_GDS": false,
   "MAGIC_DEF_LABELS": false,
   "MAGIC_WRITE_LEF_PINONLY": true
 }

@@ -44,6 +44,7 @@ METALS = {
     "Metal3": ((42, 0), (42, 10), 0.28),
     "Metal4": ((46, 0), (46, 10), 0.28),
 }
+WIDE_SP = 0.30      # M1.2b/M2.2b/M3.2b: spacing to metal wider than 10 um
 FORBIDDEN = {"Metal5": [(81, 0), (81, 10)]}
 PR_BNDRY = (0, 0)
 
@@ -231,10 +232,11 @@ def write_lef(gds, out, cell=None, blackbox=None, gate_area=0.15, obs_mode="hide
         for p in pins.values():
             if lname in p:
                 pin_r += p[lname]
-        keep_out = pin_r.sized(int(round(sp / dbu)))
         if obs_mode == "hide" and lname != "Metal4":
-            obs = full - keep_out
+            # the blanket OBS is wide metal: keep the >10 um-wide spacing (0.30)
+            obs = full - pin_r.sized(int(round(max(sp, WIDE_SP) / dbu)))
         else:
+            keep_out = pin_r.sized(int(round(sp / dbu)))
             obs = (drawn[lname] - pin_r).sized(int(round(sp / dbu))) - keep_out
             obs &= full
         rs = rects(obs)
