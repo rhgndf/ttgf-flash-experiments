@@ -1,11 +1,11 @@
 # Tiny Tapeout project information
 project:
-  title:        ""      # Project title
-  author:       ""      # Your name
+  title:        "Floating-gate flash memory"      # Project title
+  author:       "rhgndf"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  ""      # One line description of what your project does
+  description:  "256-byte single-poly floating-gate flash (CHE program, FN erase with on-chip pump) behind an I2C controller with every parameter exposed"      # One line description of what your project does
   language:     "Mixed"   # Verilog controller + custom analog macro (fgflash_core)
-  clock_hz:     0       # Clock frequency in Hz (or 0 if not applicable)
+  clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 
   # How many tiles your design occupies? A single tile is about 340x160 uM.
   tiles: "1x2"          # Valid values for analog projects: 1x2, 2x2, 3x2, 4x2
@@ -43,28 +43,28 @@ pinout:
   ui[7]: ""
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "DACD (DAC bitstream)"
+  uo[1]: "WL on"
+  uo[2]: "program (any PRG)"
+  uo[3]: "read enable (RDEN)"
+  uo[4]: "pump on (PEN)"
+  uo[5]: "VCMP (VEE reached)"
+  uo[6]: "err"
+  uo[7]: "busy"
 
   # Bidirectional pins
-  uio[0]: ""
+  uio[0]: "INT / BUSY (output)"
   uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
+  uio[2]: "SCL (I2C, open drain)"
+  uio[3]: "SDA (I2C, open drain)"
   uio[4]: ""
   uio[5]: ""
   uio[6]: ""
   uio[7]: ""
 
   # Analog pins - make sure to also set "analog_pins" above, else the pins won't be connected
-  ua[0]: "CG force input (external VCG source for the selected/unselected rows)"
-  ua[1]: "Analog test bus (IO lines / VDAC, selected by ATEST)"
+  ua[0]: "External CG voltage (VCG source 3 in manual mode)"
+  ua[1]: "Analog test bus (one IO line or VDAC, selected by MISC[3:0])"
   ua[2]: ""
   ua[3]: ""
   ua[4]: ""

@@ -17,7 +17,7 @@ from devices import mos, mv_region, ptap, ntap
 from gf180 import Cell, R
 from router import Router
 
-H = P().py                      # 6.72
+H = P().py                      # array row pitch (7.49)
 YN, WN = 1.00, 1.5              # NMOS row
 YP = 3.70                       # PMOS row bottom
 NW0 = 3.10                      # n-well bottom
@@ -31,7 +31,7 @@ def _frame(c, w):
     """Rails, taps, wells and 5 V marker layers for a cell of width w."""
     c.rect("M1", 0, RAIL_VSS[0], w, RAIL_VSS[1])
     c.rect("M1", 0, RAIL_VAA[0], w, RAIL_VAA[1])
-    ptap(c, 0.30, 0.12, w - 0.30, 0.48, m1=False)
+    ptap(c, 0.30, 0.0, w - 0.30, 0.48, m1=False)    # merges with a mirrored neighbour's
     c.rect("NWELL", 0, NW0, w, H)
     ntap(c, 0.30, 6.05, w - 0.30, 6.41, m1=False)
     mv_region(c, 0, 0, w, H)
@@ -159,6 +159,8 @@ def row_driver2(ly, row, name=None, cg_y=None):
         c.rect_c("V1", x, yc, 0.26, 0.26)
         c.rect_c("V2", x, yc, 0.26, 0.26)
         c.rect_c("M2", x, yc, 0.38, 0.38)
+    x = trk_x("VSS")                    # pad reaches y = 0: merges with a mirrored neighbour's
+    c.rect("M2", x - 0.19, 0.0, x + 0.19, 0.30)
     cgport = ("M1", (W - 0.6, cg_y - 0.2, W, cg_y + 0.2))
     c.rect("M1", *cgport[1])
     pins = {

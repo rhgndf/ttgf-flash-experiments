@@ -200,9 +200,16 @@ class Macro:
         self.yc1 = YC0 + self.cg_cell.info["h"]
         xr = AX0 + 8 * GROUP_W
         self.keepout.append((AX0, YA0, self.ax1, self.yc1))      # array + colgrp row
-        # bit lines: array top -> colgrp bottom
+        # bit lines: array top -> colgrp bottom port (ports sit on the colgrp's
+        # routing grid, up to 0.14 off the bit line: jog half way)
+        yj = (self.ya1 + YC0) / 2
         for i, xb in enumerate(self.ai["bl_x"]):
-            c.rect("M2", AX0 + xb - 0.15, self.ya1 - 0.2, AX0 + xb + 0.15, YC0 + 0.3)
+            k, j = divmod(i, 16)
+            _, pb = self.cg_cell.info["ports"][f"BL{j}"][0]
+            xa, xp = AX0 + xb, AX0 + k * GROUP_W + (pb[0] + pb[2]) / 2
+            c.rect("M2", xa - 0.15, self.ya1 - 0.2, xa + 0.15, yj + 0.14)   # array BL width
+            c.rect("M2", min(xa, xp) - 0.14, yj - 0.14, max(xa, xp) + 0.14, yj + 0.14)
+            c.rect("M2", xp - 0.14, yj - 0.14, xp + 0.14, YC0 + pb[3])
         # feed-through buses leave on the right (M3 stubs over the power drops)
         for net in ("RDEN", "VCLAMP", "VBP", "IOGND", "ATB"):
             for layer, b in self.cg_cell.info["ports"][net]:
@@ -215,11 +222,14 @@ class Macro:
         # rails -> power drops (M1 extensions + V1)
         for net, dnet in (("VSS", "VGND"), ("VAPWR", "VAPWR"), ("VDPWR", "VDPWR")):
             d0, d1 = self.drop_x[dnet]
+            vy = []                              # via rows >= 0.52 apart (abutting rails)
             for _, b in rails_of(self.cg_cell, net):
                 y0, y1 = YC0 + b[1], YC0 + b[3]
                 c.rect("M1", xr - 0.3, y0, d1, y1)
-                c.via_row("V1", d0 + 0.05, d1 - 0.05, (y0 + y1) / 2) if y1 - y0 < 0.9 else \
-                    [c.via_row("V1", d0 + 0.05, d1 - 0.05, yy) for yy in (y0 + 0.3, y1 - 0.3)]
+                for yy in ((y0 + y1) / 2,) if y1 - y0 < 0.9 else (y0 + 0.3, y1 - 0.3):
+                    if all(abs(yy - u) >= 0.52 for u in vy):
+                        vy.append(yy)
+                        c.via_row("V1", d0 + 0.05, d1 - 0.05, yy)
         top = max(YC0 + b[3] for _, b in rails_of(self.cg_cell, "VSS"))
         for dnet, (d0, d1) in self.drop_x.items():
             s0, s1 = self.straps_top[dnet]
@@ -411,7 +421,8 @@ class Macro:
         sig = sorted((n for n in nets if n not in ("VGND", "VDPWR", "VAPWR")),
                      key=lambda n: -len(nets[n]))
         order = sig + ["VGND", "VDPWR", "VAPWR"]
-        rt.route_all(nets, order, tries=int(os.environ.get("MACRO_TRIES", "4")))
+        rt.route_all(nets, order, tries=int(os.environ.get("MACRO_TRIES", "8")),
+                     log=lambda m: print(m, flush=True))
         rt.commit()
         self.rt = rt
 

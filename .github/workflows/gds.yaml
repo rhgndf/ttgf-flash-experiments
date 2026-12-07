@@ -1,5 +1,9 @@
 name: gds
 
+# The design is hardened locally (flow/harden.sh: analog macro fgflash_core +
+# synthesized controller); this workflow packages and checks the committed
+# gds/, lef/ and verilog/gl/ results.
+
 on:
   push:
   workflow_dispatch:
@@ -13,10 +17,14 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ttgf26c
+      - name: Package custom GDS
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttgf26c
         with:
           pdk: gf180mcuD
+          top_module: tt_um_rhgndf_fgflash
+          gds_path: gds/tt_um_rhgndf_fgflash.gds
+          lef_path: lef/tt_um_rhgndf_fgflash.lef
+          verilog_path: verilog/gl/tt_um_rhgndf_fgflash.v
 
   precheck:
     needs: gds

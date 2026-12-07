@@ -128,7 +128,7 @@ def _tier(ly, name, devs, W=None):
     return c, pins, max(xn, xp), nd, pd
 
 
-def _frame(c, W, nd, pd, hv):
+def _frame(c, W, nd, pd, hv, edge=False):
     c.rect("M1", 0, 0, W, 0.60)
     c.rect("M1", 0, YRAIL, W, H)
     ptap(c, 0.30, 0.0, W - 0.30, 0.48, m1=False)    # merges with an abutting tier's tap
@@ -136,14 +136,18 @@ def _frame(c, W, nd, pd, hv):
     ntap(c, 0.30, NTAP[0], W - 0.30, NTAP[1], m1=False)
     if hv:
         mv_region(c, 0, 0, W, H)
+    e = 0.0 if edge else 0.14            # edge: implants merge with an abutting cell's
+    if edge:                             # tap implants too
+        c.rect("PPLUS", 0, -0.16, W, 0.64)
+        c.rect("NPLUS", 0, NTAP[0] - 0.16, W, NTAP[1] + 0.16)
     if nd:
-        c.rect("NPLUS", 0.14, YN - 0.23, W - 0.14, YN + max(d.w for d in nd) + 0.23)
+        c.rect("NPLUS", e, YN - 0.23, W - e, YN + max(d.w for d in nd) + 0.23)
     if pd:
-        c.rect("PPLUS", 0.14, YP - 0.23, W - 0.14, YP + max(d.w for d in pd) + 0.23)
+        c.rect("PPLUS", e, YP - 0.23, W - e, YP + max(d.w for d in pd) + 0.23)
 
 
 def stack(ly, name, tiers, ports, width=None, lines=(), route_order=None,
-          layers=("M1", "M2", "M3"), cost=None, slack=0.0):
+          layers=("M1", "M2", "M3"), cost=None, slack=0.0, edge_implants=False):
     """Cell made of template tiers stacked bottom-up and routed as one.
 
     tiers: list of dict(devs=[Dev], vdd="VAPWR", vss="VSS", hv=True,
@@ -173,7 +177,7 @@ def stack(ly, name, tiers, ports, width=None, lines=(), route_order=None,
         assert xe - 0.36 + 0.6 <= W + 1e-9, f"{name}: tier {tc.name} needs W={xe + 0.24:.2f} > {W}"
         hv = t.get("hv", True)
         vdd, vss = t.get("vdd", "VAPWR"), t.get("vss", "VSS")
-        _frame(tc, W, nd, pd, hv)
+        _frame(tc, W, nd, pd, hv, edge_implants)
         y += t.get("gap", 0.0)
         mir = t.get("mirror", False)
         c.place(tc, 0, y + H if mir else y, mirror_x=mir)

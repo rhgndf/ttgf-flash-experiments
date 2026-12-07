@@ -12,6 +12,7 @@ usage:
     rt.commit()                            # draw all routed nets into the cell
 """
 import heapq
+import math
 import itertools
 
 import klayout.db as db
@@ -48,6 +49,8 @@ class Router:
         # per layer: dict node -> set(owner) for wire- and via-blocking
         self.wblk = [dict() for _ in self.layers]
         self.vblk = [dict() for _ in self.layers]
+        # nodes where a via pad would overlap a net's existing metal
+        self.vovl = [dict() for _ in self.layers]
         self.owner = [dict() for _ in self.layers]   # routed wire nodes: node -> net
         self.vowner = [dict() for _ in self.layers]  # routed via nodes: node -> net
         self.vl = [dict() for _ in self.layers]      # vias li -> li+1: node -> net
@@ -58,7 +61,6 @@ class Router:
                     int((c - x0) / pitch) + 1, int((d - y0) / pitch) + 1)
                    for a, b, c, d in self.keepout]
         self.pins = {}                                # net -> pin boxes
-        import math
         def rad(d):
             return max(0, math.ceil(d / pitch - 1e-9) - 1)
         # via landing pads: 0.28 x 0.38 along the layer's preferred direction
@@ -86,7 +88,6 @@ class Router:
 
     def _nodes_in(self, x0, y0, x1, y1):
         """Grid nodes inside the closed box."""
-        import math
         p = self.pitch
         i0 = max(0, math.ceil((x0 - self.x0) / p - 1e-9))
         j0 = max(0, math.ceil((y0 - self.y0) / p - 1e-9))
@@ -108,12 +109,16 @@ class Router:
             bx, by = sp + bx - 1e-6, sp + by - 1e-6
             for n in self._nodes_in(x0 - bx, y0 - by, x1 + bx, y1 + by):
                 blk.setdefault(n, set()).add(owner)
+        if owner is not None:
+            for n in self._nodes_in(x0 - hx, y0 - hy, x1 + hx, y1 + hy):
+                self.vovl[li].setdefault(n, set()).add(owner)
 
     def add_obstacles_from_cell(self, pins=None):
         """All metal shapes in the cell (flattened) become anonymous obstacles,
         except shapes that coincide with a pin box given in `pins`
         ({net: [(layer, box)]}), which get that net as owner."""
         pinmap = {}
+        self.owned = {}                    # (net, layer) -> existing metal of that net
         for net, plist in (pins or {}).items():
             for layer, box in _flat(plist):
                 pinmap.setdefault(layer, []).append((box, net))
@@ -141,6 +146,8 @@ class Router:
                         break
                 for box in boxes:
                     self.add_obstacle(layer, box, owner)
+                if owner:
+                    self.owned.setdefault((owner, layer), db.Region()).insert(poly)
 
     def _near(self, table, n, r, net):
         """True if some node within radius r (int, or (rx, ry)) is owned by
@@ -161,6 +168,10 @@ class Router:
                 return False
         blk = (self.vblk if via else self.wblk)[li].get(n)
         if blk and (blk - {net}):
+            return False
+        # a via pad near the net's own existing metal must overlap it (a
+        # diagonal near miss is a spacing violation that closing cannot merge)
+        if via and blk and net not in self.vovl[li].get(n, ()):
             return False
         if via:
             return not (self._near(self.owner[li], n, self.rvw[li], net)
@@ -198,16 +209,44 @@ class Router:
             lu = self.layers.index(up)
             for n in self._nodes_in(*box):
                 if (self._free(li, n, net, via=True) and self._free(lu, n, net, via=True)
-                        and self._vok(li, n)):
+                        and self._vok(li, n, net)):
                     out.add((lu, n, "down", li))
         return out
 
-    def _vok(self, li, n):
-        """No via (any net) between li and li+1 at a neighbouring node: same-net
-        vias closer than the via spacing are not caught by the claim radii."""
+    def _vok(self, li, n, net=None):
+        """No via (any net) between li and li+1 at a neighbouring node, and no
+        same-net via whose pads would sit closer than the metal spacing:
+        same-net shapes are not caught by the claim radii."""
         t = self.vl[li]
-        return not any((n[0] + di, n[1] + dj) in t
-                       for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)
+        if any((n[0] + di, n[1] + dj) in t
+               for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj):
+            return False
+        return not any(t.get((n[0] + di, n[1] + dj)) == net
+                       and self._via_clash(li, n, (n[0] + di, n[1] + dj))
+                       for di in range(-2, 3) for dj in range(-2, 3))
+
+    def _via_clash(self, li, a, b):
+        """Two vias between li and li+1 at nodes a != b: too close for the via
+        spacing, or landing pads that neither overlap nor keep the metal
+        spacing (closing only repairs parallel gaps over a full wire width)."""
+        di, dj = abs(a[0] - b[0]), abs(a[1] - b[1])
+        if di <= 1 and dj <= 1:
+            return True
+        dx, dy = di * self.pitch, dj * self.pitch
+        for k in (li, li + 1):
+            hx, hy = self.pad[k]
+            gx, gy = dx - 2 * hx, dy - 2 * hy
+            sp = SP[self.layers[k]] - 1e-9
+            if gx < 0 and gy < 0:
+                continue
+            if gx >= 0 and gy >= 0:
+                if math.hypot(gx, gy) < sp:
+                    return True
+            else:
+                gap, ovl = (gx, -gy) if gx >= 0 else (gy, -gx)
+                if gap < sp and ovl < WW - 1e-9:
+                    return True
+        return False
 
     def _up(self, layer):
         order = ["M1", "M2", "M3", "M4"]
@@ -341,17 +380,16 @@ class Router:
             for l2 in (li - 1, li + 1):
                 if 0 <= l2 < len(self.layers):
                     if (self._free(li, n, net, via=True) and self._free(l2, n, net, via=True)
-                            and self._vok(min(li, l2), n)
+                            and self._vok(min(li, l2), n, net)
                             and not self._recent_via(prev, srcmap, cur, min(li, l2), n)):
                         self._relax(g, prev, openq, cnt, cur, (l2, n), g[cur] + VIA_COST, h)
         return None
 
-    @staticmethod
-    def _recent_via(prev, srcmap, cur, lo, n, depth=3):
+    def _recent_via(self, prev, srcmap, cur, lo, n, depth=6):
         """True if the last `depth` steps to `cur` (or the pin via the search
-        started from) hold a via between lo and lo+1 next to node n."""
+        started from) hold a via between lo and lo+1 that clashes with one at n."""
         def near(m):
-            return m != n and abs(m[0] - n[0]) <= 1 and abs(m[1] - n[1]) <= 1
+            return m != n and self._via_clash(lo, n, m)
         a = cur
         for _ in range(depth):
             b = prev.get(a)
@@ -375,30 +413,32 @@ class Router:
             t.clear()
         self.routes = {}
 
-    def route_all(self, netpins, order=None, tries=60, seed=1):
-        """Route {net: pins}. On failure, move the failing net to the front and
-        retry from scratch; after `tries`//2 such attempts, shuffle randomly."""
+    def route_all(self, netpins, order=None, tries=60, seed=1, log=None):
+        """Route {net: pins}. Each pass routes every net; the nets that failed
+        move to the front for the next pass (after `tries`//2 passes the rest
+        of the order is also shuffled)."""
         import random
         rnd = random.Random(seed)
         order = list(order or netpins)
         last = None
         for k in range(tries):
             self.reset()
-            try:
-                for net in order:
+            bad = []
+            for net in order:
+                try:
                     self.route(net, netpins[net])
+                except RouteError as e:
+                    bad.append(net)
+                    last = e
+            if log:
+                log(f"pass {k}: {len(bad)} failed {bad[:8]}")
+            if not bad:
                 return order
-            except RouteError as e:
-                last = e
-                bad = str(e).split(":")[0]
-                if k < tries // 2:
-                    order.remove(bad)
-                    order.insert(0, bad)
-                else:
-                    rnd.shuffle(order)
-                    order.remove(bad)
-                    order.insert(0, bad)
-        raise RouteError(f"gave up after {tries} orders: {last}")
+            rest = [n for n in order if n not in bad]
+            if k >= tries // 2:
+                rnd.shuffle(rest)
+            order = bad + rest
+        raise RouteError(f"gave up after {tries} passes: {last}")
 
     # ---- output ----------------------------------------------------------------
     def commit(self, close=0.15):
@@ -419,6 +459,10 @@ class Router:
                 for pl, pb in _flat(self.pins.get(net, [])):
                     if pl == lname:
                         pins.insert(_dbox(pb))
+                # same-net metal next to the route: close notches against it too
+                own = getattr(self, "owned", {}).get((net, lname))
+                if own is not None:
+                    pins += own.interacting(reg.sized(int(0.3 / DBU)))
                 patch = db.Region()
                 allr = (reg + patch + pins).merged()
                 d = int(close / DBU)

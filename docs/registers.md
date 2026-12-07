@@ -1,9 +1,7 @@
 # fgflash controller: register and command reference
 
-This file describes what the RTL in `src/` actually does, bit by bit.
-`docs/architecture.md` covers the macro, the bias table and the original
-register list. Where the two disagree, this file describes the silicon. The
-differences are listed at the end.
+This file describes what the RTL in `src/` does, bit by bit.
+`docs/architecture.md` covers the bitcell, the macro and the analog periphery.
 
 The controller is sized for the tile: about 23.6k um^2 of GF180 standard
 cells (see [Area](#area)). Several features of the first version were removed
@@ -329,20 +327,6 @@ GF180MCU 7-track typical library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30`),
 Flattened: flip-flops 7,034, latches 3,692, combinational logic 12,855.
 The first version was 44.2k um^2.
 
-## Differences from `docs/architecture.md`
-
-* The register map, commands and MAN registers are the reduced set above,
-  not the list in `docs/architecture.md`.
-* **VEE** regulates to 4 x VDAC (the macro divides VEE by 4), not 3 x.
-* **err** also flags rejected commands and pump timeouts. It is cleared by an
-  accepted CMD or by an ADDR write.
-* **Pump timeout**: if VCMP is not reached within `T(TPULSE)`, the erase stops
-  with err set.
-* **MEM**: the pointer does not auto-increment on MEM, so bursts stream.
-* **MANUAL**: PRG, PEN and RDEN are gated in hardware to follow the macro
-  rules.
-* **ATEST**: the macro's ATEST bus is also connected while idle and in manual
-  mode.
-* **Storage**: configuration registers are latches with asynchronous reset,
-  written from a flip-flop strobe, to save area. The I2C pointer and write
-  data are stable for several clocks around the strobe.
+The configuration registers are latches with asynchronous reset, written from
+a flip-flop strobe, to save area; the I2C pointer and write data are stable
+for several clocks around the strobe.

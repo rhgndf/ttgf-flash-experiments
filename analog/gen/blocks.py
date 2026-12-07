@@ -109,7 +109,7 @@ def colgrp(ly, k, name=None):
     # PMOS mux gates are reachable only from straight above: route them first
     order = [f"CSB{i}" for i in range(16)] + [f"CS{i}" for i in range(16)] + ["IO"]
     return build(ly, name, tiers, ports, width=W, lines=lines, route_order=order,
-                 cost={"M2": (3, 1), "M3": (1, 3)})
+                 cost={"M2": (3, 1), "M3": (1, 3)}, edge_implants=True)
 
 
 # ---- bottom-band blocks -------------------------------------------------------
